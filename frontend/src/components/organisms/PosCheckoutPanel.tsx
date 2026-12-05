@@ -11,9 +11,11 @@ import {
   TrashIcon,
 } from "@/components/atoms";
 import { MenuLineItemsEditor, type EditableMenuLine } from "@/components/molecules";
+import { usePosSuggest } from "@/hooks";
 import { triggerSpringPress } from "@/lib/animations";
 import { buildSaleReceiptText } from "@/lib/pawonHelpers";
 import { getFirstZodError, saleEditSchema } from "@/lib/validation";
+import { usePawonUiStore } from "@/store/usePawonUiStore";
 import styles from "@/styles/pawonai.module.css";
 import { calcMarginPercent, formatRp, type MenuItem, type SaleRecord } from "@/types/pawonai";
 
@@ -214,14 +216,46 @@ export function PosCheckoutPanel({
   const totalProfit = totalRevenue - totalHpp;
   const totalPortions = selectedLines.reduce((acc, x) => acc + x.qty, 0);
 
-  const upsellSuggestion = useMemo(() => {
+  const hasSession = usePawonUiStore((s) => s.hasSession);
+  const cartSuggestInput = useMemo(
+    () =>
+      selectedLines.map((x) => ({
+        productId: x.menu.id,
+        productName: x.menu.name,
+        qty: x.qty,
+      })),
+    [selectedLines]
+  );
+  const posSuggest = usePosSuggest(hasSession, cartSuggestInput, note);
+
+  const upsellSuggestion = (() => {
     if (selectedLines.length === 0) return null;
     const selectedIds = new Set(selectedLines.map((x) => x.menu.id));
+    for (const s of posSuggest.suggestions) {
+      const matched = menus.find((m) => m.id === s.productId);
+      if (matched && !selectedIds.has(matched.id)) {
+        return {
+          menu: matched,
+          bundleTag: s.bundleTag,
+          reason: s.reason,
+          pitchScript: s.pitchScript,
+          marginPct: Math.round(s.marginPct),
+        };
+      }
+    }
     const candidates = menus
       .filter((m) => !selectedIds.has(m.id))
       .sort((a, b) => calcMarginPercent(b.hpp, b.sellPrice) - calcMarginPercent(a.hpp, a.sellPrice));
-    return candidates[0] || null;
-  }, [menus, selectedLines]);
+    const fallback = candidates[0];
+    if (!fallback) return null;
+    return {
+      menu: fallback,
+      bundleTag: "SARAN AI",
+      reason: `Margin ${calcMarginPercent(fallback.hpp, fallback.sellPrice)}% · Untung +${formatRp(fallback.sellPrice - fallback.hpp)}/porsi`,
+      pitchScript: null as string | null,
+      marginPct: calcMarginPercent(fallback.hpp, fallback.sellPrice),
+    };
+  })();
 
   const filteredSales = useMemo(() => {
     const q = salesSearch.trim().toLowerCase();
@@ -327,19 +361,24 @@ export function PosCheckoutPanel({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 11, fontWeight: 750, color: "#9a6700", textTransform: "uppercase" }}>
-                Saran AI · Naikin Omzet
+                Saran AI · {upsellSuggestion.bundleTag}
               </div>
               <div style={{ fontSize: 13, fontWeight: 700, color: "#08182e", marginTop: 2 }}>
-                Tawarkan {upsellSuggestion.name} ({formatRp(upsellSuggestion.sellPrice)})
+                Tawarkan {upsellSuggestion.menu.name} ({formatRp(upsellSuggestion.menu.sellPrice)})
               </div>
               <div style={{ fontSize: 11.5, color: "#785000" }}>
-                Margin {calcMarginPercent(upsellSuggestion.hpp, upsellSuggestion.sellPrice)}% · Untung +{formatRp(upsellSuggestion.sellPrice - upsellSuggestion.hpp)}/porsi
+                {upsellSuggestion.reason}
               </div>
+              {upsellSuggestion.pitchScript && (
+                <div style={{ fontSize: 11, color: "#92400e", fontStyle: "italic", marginTop: 3 }}>
+                  {upsellSuggestion.pitchScript}
+                </div>
+              )}
             </div>
             <LiquidButton
               variant="primary"
               style={{ minHeight: 36, padding: "8px 12px", fontSize: 12, flexShrink: 0 }}
-              onClick={() => onAddUpsell(upsellSuggestion)}
+              onClick={() => onAddUpsell(upsellSuggestion.menu)}
             >
               +1 Tambah
             </LiquidButton>

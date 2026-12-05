@@ -21,7 +21,10 @@ import {
   type PushNotificationInput,
   type UpdateOrderInput,
   useActivityLogs,
+  useAiInsights,
   useCategories,
+  useDashboardSummary,
+  useDemoClock,
   useIngredients,
   useMenus,
   useNotifications,
@@ -35,7 +38,13 @@ import {
   useStoreProfile,
   useSuppliers,
 } from "@/hooks";
-import type { BackendParseOrdersResponse, RealtimeWsEvent } from "@/lib/api";
+import type {
+  BackendAiInsights,
+  BackendDashboardSummary,
+  BackendDemoClock,
+  BackendParseOrdersResponse,
+  RealtimeWsEvent,
+} from "@/lib/api";
 import { installGlobalButtonSpring } from "@/lib/animations";
 import {
   flushOfflineMutations,
@@ -164,6 +173,11 @@ interface PawonaiContextValue {
   avgMargin: number;
   dailyRevenue: number;
   dailyNetProfit: number;
+  dashboardSummary: BackendDashboardSummary | null;
+  demoClock: BackendDemoClock | null;
+  updateDemoClock: (demoTimeOverride: string | null) => Promise<void>;
+  isUpdatingDemoClock: boolean;
+  aiInsights: BackendAiInsights | null;
 }
 
 const PawonaiContext = createContext<PawonaiContextValue | null>(null);
@@ -232,7 +246,7 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn]);
   const { profile, setProfile } = useStoreProfile(isLoggedIn);
-  const { categories, addCategory, updateCategory, deleteCategory } =
+  const { backendCategories, categories, addCategory, updateCategory, deleteCategory } =
     useCategories(isLoggedIn);
   const {
     backendIngredients,
@@ -241,9 +255,9 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
     setMasterIngredients,
     setStocks,
   } = useIngredients(isLoggedIn);
-  const { menus, setMenus } = useMenus(isLoggedIn, backendIngredients);
+  const { menus, setMenus } = useMenus(isLoggedIn, backendIngredients, backendCategories);
   const { suppliers, setSuppliers } = useSuppliers(isLoggedIn);
-  const { shopping, setShopping } = useShopping(isLoggedIn);
+  const { shopping, setShopping } = useShopping(isLoggedIn, suppliers);
   const { sales, setSales, recordSale, updateSale, dailyRevenue, dailyNetProfit } =
     useSales(isLoggedIn, menus);
   const { orders, parseOrdersFromAi, updateOrder, updateOrderStatus, deleteOrder } =
@@ -261,6 +275,9 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
     addReminder,
     triggerReminderNow,
   } = useReminders(isLoggedIn);
+  const { dashboardSummary } = useDashboardSummary(isLoggedIn);
+  const { demoClock, updateDemoClock, isUpdatingDemoClock } = useDemoClock(isLoggedIn);
+  const { aiInsights } = useAiInsights(isLoggedIn);
 
   const handleRealtimeEvent = useCallback(
     (event: RealtimeWsEvent) => {
@@ -287,7 +304,7 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
     onNotification: handleRealtimeEvent,
   });
 
-  const avgMargin = useMemo(
+  const computedAvgMargin = useMemo(
     () =>
       menus.length > 0
         ? Math.round(
@@ -298,6 +315,12 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
     [menus]
   );
 
+  const avgMargin = dashboardSummary
+    ? Math.round(dashboardSummary.avgMarginPct)
+    : computedAvgMargin;
+  const resolvedDailyRevenue = dashboardSummary?.totalRevenue ?? dailyRevenue;
+  const resolvedDailyNetProfit = dashboardSummary?.totalProfit ?? dailyNetProfit;
+
   const refreshPawonData = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.ingredients, refetchType: "active" });
     void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.products, refetchType: "active" });
@@ -305,6 +328,14 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
     void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.sales, refetchType: "active" });
     void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.orders, refetchType: "active" });
     void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.purchases, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.shopping, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.reminders, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.notifications, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.dashboardSummary, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.aiInsights, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.aiProposals, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.demoClock, refetchType: "active" });
+    void queryClient.invalidateQueries({ queryKey: ["pawon", "analytics"], refetchType: "active" });
   }, [queryClient]);
 
   const handleExportCsv = useCallback(() => {
@@ -399,8 +430,13 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
         handleExportCsv,
         unreadCount,
         avgMargin,
-        dailyRevenue,
-        dailyNetProfit,
+        dailyRevenue: resolvedDailyRevenue,
+        dailyNetProfit: resolvedDailyNetProfit,
+        dashboardSummary,
+        demoClock,
+        updateDemoClock,
+        isUpdatingDemoClock,
+        aiInsights,
       }}
     >
       {!ui.authChecked ? null : isLoggedIn ? (

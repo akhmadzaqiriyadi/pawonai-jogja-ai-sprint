@@ -2,7 +2,13 @@
 
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch, mapSaleRecord, type BackendSale } from "@/lib/api";
+import {
+  apiFetch,
+  apiFetchList,
+  mapSaleRecord,
+  type BackendSale,
+} from "@/lib/api";
+import { isDemoMode } from "@/lib/mockBackend";
 import type { MenuItem, SaleLineItem, SaleRecord } from "@/types/pawonai";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
@@ -30,7 +36,7 @@ function resolveSaleLines(
 export function useSales(enabled: boolean, menus: MenuItem[]) {
   const salesQuery = useQuery({
     queryKey: PAWON_KEYS.sales,
-    queryFn: () => apiFetch<BackendSale[]>("/sales"),
+    queryFn: () => apiFetchList<BackendSale>("/sales?limit=100"),
     enabled,
   });
 
@@ -52,17 +58,31 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
     BackendSale[],
     {
       optimisticSale: BackendSale;
-      payload: { items: { productId: string; qty: number }[]; note: string; source: "pos" | "ai-chat" };
+      payload: {
+        items: { productId: string; qty: number }[];
+        note: string;
+        source: "pos" | "ai-chat";
+      };
     }
   >({
     queryKey: PAWON_KEYS.sales,
     mutationFn: ({ payload }) =>
       apiFetch<BackendSale>("/sales", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify(
+          isDemoMode()
+            ? payload
+            : { items: payload.items, note: payload.note || undefined }
+        ),
       }),
     updater: (old = [], { optimisticSale }) => [optimisticSale, ...old],
-    invalidateKeys: [PAWON_KEYS.ingredients, PAWON_KEYS.logs],
+    invalidateKeys: [
+      PAWON_KEYS.ingredients,
+      PAWON_KEYS.logs,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+      ["pawon", "analytics"],
+    ],
     errorMessage: "Gagal mencatat penjualan",
   });
 
@@ -87,20 +107,24 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
         const nextItems = payload.items.map((it) => {
           const menu = menuMap.get(it.productId);
           const oldIt = oldItemMap.get(it.productId);
+          const unitPrice = menu?.sellPrice ?? oldIt?.unitPrice ?? oldIt?.sellPrice ?? 0;
+          const unitHpp = menu?.hpp ?? oldIt?.unitHpp ?? oldIt?.hpp ?? 0;
           return {
             productId: it.productId,
             productName: menu?.name || oldIt?.productName || "Menu",
             qty: it.qty,
-            sellPrice: menu?.sellPrice ?? oldIt?.sellPrice ?? 0,
-            hpp: menu?.hpp ?? oldIt?.hpp ?? 0,
+            unitPrice,
+            unitHpp,
+            sellPrice: unitPrice,
+            hpp: unitHpp,
           };
         });
         const totalRevenue = nextItems.reduce(
-          (acc, it) => acc + Math.round(it.sellPrice * it.qty),
+          (acc, it) => acc + Math.round(it.unitPrice * it.qty),
           0
         );
         const totalHpp = nextItems.reduce(
-          (acc, it) => acc + Math.round(it.hpp * it.qty),
+          (acc, it) => acc + Math.round(it.unitHpp * it.qty),
           0
         );
         return {
@@ -113,7 +137,13 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
         };
       });
     },
-    invalidateKeys: [PAWON_KEYS.ingredients, PAWON_KEYS.logs],
+    invalidateKeys: [
+      PAWON_KEYS.ingredients,
+      PAWON_KEYS.logs,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+      ["pawon", "analytics"],
+    ],
     errorMessage: "Gagal mengoreksi transaksi kasir",
   });
 
@@ -125,7 +155,13 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
       const dead = new Set(deletedIds);
       return old.filter((s) => !dead.has(s.id));
     },
-    invalidateKeys: [PAWON_KEYS.logs],
+    invalidateKeys: [
+      PAWON_KEYS.logs,
+      PAWON_KEYS.ingredients,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+      ["pawon", "analytics"],
+    ],
     errorMessage: "Gagal menghapus transaksi kasir",
   });
 
@@ -165,6 +201,8 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
             productId: l.menuId,
             productName: l.menuName,
             qty: l.qty,
+            unitPrice: l.sellPrice,
+            unitHpp: l.hpp,
             sellPrice: l.sellPrice,
             hpp: l.hpp,
           })),

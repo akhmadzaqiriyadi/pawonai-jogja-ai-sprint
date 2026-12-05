@@ -18,6 +18,7 @@ export default function LaporanPage() {
     suppliers,
     sales,
     avgMargin,
+    aiInsights,
     handleExportCsv,
     showToast,
   } = usePawonai();
@@ -30,6 +31,7 @@ export default function LaporanPage() {
         masterIngredients={masterIngredients}
         sales={sales}
         avgMargin={avgMargin}
+        aiInsights={aiInsights}
         onBack={() =>
           typeof window !== "undefined" && window.history.length > 1
             ? router.back()

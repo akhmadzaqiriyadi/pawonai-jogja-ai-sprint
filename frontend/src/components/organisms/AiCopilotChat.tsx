@@ -18,8 +18,21 @@ import {
   ZapIcon,
 } from "@/components/atoms";
 import { usePawonai } from "@/context/PawonaiContext";
-import { useCameraCapture, usePurchases, useVoiceRecognition } from "@/hooks";
+import {
+  useAiCopilot,
+  useAiProposals,
+  useCameraCapture,
+  usePurchases,
+  useVoiceRecognition,
+} from "@/hooks";
+import {
+  dataUrlToBase64,
+  type BackendAiCommandResponse,
+  type BackendChatTurn,
+  type BackendRagCitation,
+} from "@/lib/api";
 import { triggerSpringPress } from "@/lib/animations";
+import { isDemoMode } from "@/lib/mockBackend";
 import { usePawonUiStore } from "@/store/usePawonUiStore";
 import styles from "@/styles/pawonai.module.css";
 import { calcMarginPercent, estimateRestockCost, formatRp } from "@/types/pawonai";
@@ -42,6 +55,7 @@ interface PendingConfirm {
   id: string;
   confirmLabel: string;
   onConfirm: () => ChatBadge[] | Promise<ChatBadge[]>;
+  onReject?: () => void | Promise<void>;
 }
 
 const CHAT_STORAGE_KEY = "pawon_ai_chat_v1";
@@ -52,6 +66,10 @@ interface ChatMessage {
   text: string;
   imageUrl?: string;
   isNew?: boolean;
+  isLoading?: boolean;
+  userPrompt?: string;
+  proposalId?: string;
+  citations?: BackendRagCitation[];
   badges?: ChatBadge[];
   actions?: ChatAction[];
   pendingConfirm?: PendingConfirm;
@@ -174,6 +192,14 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
   const hasSession = usePawonUiStore((s) => s.hasSession);
   const { scanPurchase, isScanningPurchase } = usePurchases(hasSession, []);
   const {
+    sendCopilot,
+    sendVoiceCommand,
+    scanReceipt,
+    sendFeedback,
+    isCopilotPending,
+  } = useAiCopilot();
+  const { pendingProposals, acceptProposal, rejectProposal } = useAiProposals(hasSession);
+  const {
     cameraActive,
     cameraError,
     previewDataUrl: notaPreview,
@@ -205,6 +231,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
   const [autoAction, setAutoAction] = useState(false);
   const [busyConfirmId, setBusyConfirmId] = useState<string | null>(null);
   const [doneActions, setDoneActions] = useState<Record<string, boolean>>({});
+  const [feedbackStates, setFeedbackStates] = useState<Record<string, "up" | "down">>({});
   const [confirmStates, setConfirmStates] = useState<
     Record<string, { status: "confirmed" | "cancelled"; badges?: ChatBadge[] }>
   >({});
@@ -213,6 +240,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const voicePrefixRef = useRef("");
+  const lastVoiceTextRef = useRef("");
   const trayDragStartYRef = useRef<number | null>(null);
   const nextId = createChatId;
 
@@ -227,7 +255,9 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
 
   const handleVoiceTranscript = useCallback((transcript: string) => {
     const prefix = voicePrefixRef.current.trim();
-    setInput(prefix ? `${prefix} ${transcript}` : transcript);
+    const combined = prefix ? `${prefix} ${transcript}` : transcript;
+    lastVoiceTextRef.current = combined;
+    setInput(combined);
   }, []);
 
   const {
@@ -310,13 +340,124 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
     }
   };
 
+  const buildLiveActionsForIntent = useCallback(
+    (intent: string): ChatAction[] => {
+      const lower = intent.toLowerCase();
+      if (lower.includes("sale") || lower.includes("jual")) {
+        return [
+          { id: nextId("go-kasir"), label: "Buka Quick POS", run: () => navigateTo("/kasir") },
+          { id: nextId("go-stok"), label: "Cek Sisa Stok", run: () => navigateTo("/stok") },
+        ];
+      }
+      if (lower.includes("order") || lower.includes("pesanan")) {
+        return [
+          { id: nextId("go-orders"), label: "Buka Pesanan Masuk", run: () => navigateTo("/kasir") },
+        ];
+      }
+      if (lower.includes("purchase") || lower.includes("kulakan") || lower.includes("receipt")) {
+        return [
+          { id: nextId("go-belanja"), label: "Lihat Riwayat Belanja", run: () => navigateTo("/belanja") },
+          { id: nextId("go-dapur"), label: "Cek Margin Menu", run: () => navigateTo("/dapur") },
+        ];
+      }
+      if (lower.includes("stock") || lower.includes("shop") || lower.includes("belanja")) {
+        return [
+          { id: nextId("go-belanja"), label: "Buka Daftar Belanja", run: () => navigateTo("/belanja") },
+          { id: nextId("go-stok"), label: "Lihat Stok Dapur", run: () => navigateTo("/stok") },
+        ];
+      }
+      if (lower.includes("reminder") || lower.includes("pengingat")) {
+        return [
+          { id: nextId("go-notif"), label: "Lihat Pengingat", run: () => navigateTo("/notifikasi") },
+        ];
+      }
+      if (lower.includes("margin") || lower.includes("profit") || lower.includes("analytic") || lower.includes("report")) {
+        return [
+          { id: nextId("go-laporan"), label: "Buka Laporan Keuangan", run: () => navigateTo("/laporan") },
+        ];
+      }
+      return [];
+    },
+    [navigateTo, nextId]
+  );
+
+  const mapLiveAiResponseToMessage = useCallback(
+    (
+      msgId: string,
+      res: BackendAiCommandResponse,
+      userPrompt: string
+    ): ChatMessage => {
+      const itemsText =
+        res.items && res.items.length > 0 && !res.assistantReply?.includes("•")
+          ? "\n" +
+            res.items
+              .map((it) => {
+                const qtyStr = it.qty ? ` (${it.qty}${it.unit ? ` ${it.unit}` : ""})` : "";
+                const priceStr = it.totalPrice ? ` — ${formatRp(it.totalPrice)}` : "";
+                return `• ${it.name}${qtyStr}${priceStr}`;
+              })
+              .join("\n")
+          : "";
+
+      const text =
+        (res.assistantReply || res.summary || "Permintaan diproses oleh PawonAI.") +
+        itemsText;
+
+      const badges: ChatBadge[] = [];
+      if (res.executed) {
+        badges.push({ label: "Tereksekusi Otomatis", tone: "ok" });
+      } else if (res.proposal) {
+        badges.push({ label: "Menunggu Konfirmasi", tone: "warn" });
+      }
+      if (res.parserMode) {
+        badges.push({ label: res.parserMode, tone: "ok" });
+      }
+
+      const proposal = res.proposal;
+      const pendingConfirm: PendingConfirm | undefined =
+        !res.executed && proposal
+          ? {
+              id: proposal.id,
+              confirmLabel: "Ya, Eksekusi Aksi Ini",
+              onConfirm: async () => {
+                await acceptProposal(proposal.id);
+                refreshPawonData();
+                showToast("Aksi AI berhasil disimpan");
+                return [
+                  { label: "Tersimpan ke Database", tone: "ok" },
+                  { label: "Stok & Log Diperbarui", tone: "ok" },
+                ];
+              },
+              onReject: async () => {
+                await rejectProposal(proposal.id);
+              },
+            }
+          : undefined;
+
+      return {
+        id: msgId,
+        role: "assistant",
+        isNew: true,
+        text,
+        userPrompt,
+        proposalId: proposal?.id,
+        citations: res.citations,
+        badges,
+        actions: buildLiveActionsForIntent(res.intent || ""),
+        pendingConfirm,
+      };
+    },
+    [acceptProposal, buildLiveActionsForIntent, refreshPawonData, rejectProposal, showToast]
+  );
+
   const processReceiptScan = async (previewUrl: string, captionText: string) => {
     const caption = captionText.trim();
+    const promptText = caption || "Scan foto nota belanja pasar";
     const userMsg: ChatMessage = {
       id: nextId("u"),
       role: "user",
       imageUrl: previewUrl,
-      text: caption || "Scan foto nota belanja pasar",
+      text: promptText,
       isNew: true,
     };
 
@@ -326,9 +467,42 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
     setMessages((prev) => [...prev, userMsg]);
 
     try {
+      if (!isDemoMode()) {
+        const loadingId = nextId("a-scan");
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: loadingId,
+            role: "assistant",
+            isNew: true,
+            isLoading: true,
+            text: "Memindai nota belanja dengan AI...",
+          },
+        ]);
+
+        const parsedImg = dataUrlToBase64(previewUrl);
+        const res = await scanReceipt({
+          imageBase64: parsedImg?.base64 ?? null,
+          mimeType: parsedImg?.mimeType ?? null,
+          ocrHint: promptText,
+          autoExecute: autoAction,
+        });
+
+        if (res.executed) {
+          refreshPawonData();
+          showToast(`${res.items?.length ?? 0} item nota tersimpan ke Stok & Master Bahan`);
+        }
+
+        const aiMsg = mapLiveAiResponseToMessage(loadingId, res, promptText);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === loadingId ? aiMsg : m))
+        );
+        return;
+      }
+
       const formData = new FormData();
       formData.append("sourceType", "receipt_photo");
-      formData.append("transcript", caption || "Scan nota belanja pasar");
+      formData.append("transcript", promptText);
 
       const blobRes = await fetch(previewUrl);
       const blob = await blobRes.blob();
@@ -376,7 +550,10 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
         text: "Maaf, gagal memindai foto nota. Coba unggah ulang foto yang lebih jelas.",
         badges: [{ label: "Gagal Scan Nota", tone: "danger" }],
       };
-      setMessages((prev) => [...prev, errReply]);
+      setMessages((prev) => [
+        ...prev.filter((m) => !m.isLoading),
+        errReply,
+      ]);
     }
   };
 
@@ -392,6 +569,64 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
       role: "user",
       text: trimmed,
     };
+
+    if (!isDemoMode()) {
+      const viaVoice =
+        Boolean(lastVoiceTextRef.current) &&
+        lastVoiceTextRef.current.trim() === trimmed;
+      lastVoiceTextRef.current = "";
+
+      const history: BackendChatTurn[] = messages
+        .filter((m) => m.id !== "welcome" && !m.isLoading && m.text.trim().length > 0)
+        .slice(-8)
+        .map((m) => ({ role: m.role, content: m.text }));
+
+      const loadingId = nextId("a-live");
+      setMessages((prev) => [
+        ...prev,
+        { ...userMsg, isNew: true },
+        {
+          id: loadingId,
+          role: "assistant",
+          isNew: true,
+          isLoading: true,
+          text: "PawonAI sedang memikirkan jawaban...",
+        },
+      ]);
+      setInput("");
+
+      const reqPromise = viaVoice
+        ? sendVoiceCommand({ transcript: trimmed, autoExecute: autoAction })
+        : sendCopilot({ message: trimmed, autoExecute: autoAction, history });
+
+      void reqPromise
+        .then((res) => {
+          if (res.executed) {
+            refreshPawonData();
+          }
+          const aiMsg = mapLiveAiResponseToMessage(loadingId, res, trimmed);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === loadingId ? aiMsg : m))
+          );
+        })
+        .catch((err) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === loadingId
+                ? {
+                    ...m,
+                    isLoading: false,
+                    text: `Maaf, gagal menghubungi asisten AI: ${
+                      err instanceof Error ? err.message : "Koneksi bermasalah"
+                    }`,
+                    badges: [{ label: "Gagal", tone: "danger" }],
+                  }
+                : m
+            )
+          );
+        });
+      return;
+    }
 
     const norm = normalizeJavanese(trimmed);
     let reply: ChatMessage;
@@ -1005,7 +1240,11 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
                   whiteSpace: "nowrap",
                 }}
               >
-                {isRecording ? "Mendengarkan..." : isScanningPurchase ? "Memindai nota..." : "Asisten Aktif"}
+                {isRecording
+                  ? "Mendengarkan..."
+                  : isScanningPurchase || isCopilotPending
+                    ? "Memproses AI..."
+                    : "Asisten Aktif"}
               </div>
             </div>
           </div>
@@ -1085,6 +1324,129 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
       </div>
 
       <div ref={scrollRef} className={styles.waMessages}>
+        {!isDemoMode() &&
+          (() => {
+            const inlineIds = new Set(
+              messages
+                .map((m) => m.pendingConfirm?.id)
+                .filter((id): id is string => Boolean(id))
+            );
+            const persisted = pendingProposals.filter(
+              (p) => !inlineIds.has(p.id) && !confirmStates[p.id]
+            );
+            if (persisted.length === 0) return null;
+            return (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 18,
+                  background: "rgba(255, 251, 235, 0.88)",
+                  backdropFilter: "blur(18px) saturate(180%)",
+                  WebkitBackdropFilter: "blur(18px) saturate(180%)",
+                  border: "1px solid rgba(245, 158, 11, 0.35)",
+                  boxShadow: "0 8px 20px -8px rgba(180, 83, 9, 0.22)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  marginBottom: 8,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12,
+                    fontWeight: 750,
+                    color: "#b45309",
+                  }}
+                >
+                  <AlertTriangleIcon size={14} />
+                  <span>Menunggu Konfirmasi ({persisted.length})</span>
+                </div>
+                {persisted.map((p) => (
+                  <div
+                    key={p.id}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                      paddingTop: 6,
+                      borderTop: "1px dashed rgba(180, 83, 9, 0.2)",
+                    }}
+                  >
+                    <div style={{ fontSize: 12.5, fontWeight: 650, color: "#08182e", lineHeight: 1.4 }}>
+                      {p.summary || p.transcript}
+                    </div>
+                    {p.assistantReply && p.assistantReply !== p.summary && (
+                      <div style={{ fontSize: 11.5, color: "#52647c", lineHeight: 1.35 }}>
+                        {p.assistantReply}
+                      </div>
+                    )}
+                    <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.8fr", gap: 6 }}>
+                      <LiquidButton
+                        variant="primary"
+                        disabled={busyConfirmId === p.id}
+                        style={{ minHeight: 34, fontSize: 12 }}
+                        onClick={async () => {
+                          setBusyConfirmId(p.id);
+                          try {
+                            await acceptProposal(p.id);
+                            refreshPawonData();
+                            setConfirmStates((prev) => ({
+                              ...prev,
+                              [p.id]: {
+                                status: "confirmed",
+                                badges: [{ label: "Dieksekusi", tone: "ok" }],
+                              },
+                            }));
+                            showToast("Aksi AI berhasil dieksekusi");
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : "Gagal mengeksekusi proposal"
+                            );
+                          } finally {
+                            setBusyConfirmId(null);
+                          }
+                        }}
+                      >
+                        <CheckIcon size={13} />
+                        <span>{busyConfirmId === p.id ? "Menyimpan..." : "Ya, Eksekusi"}</span>
+                      </LiquidButton>
+                      <LiquidButton
+                        variant="glass"
+                        disabled={busyConfirmId === p.id}
+                        style={{ minHeight: 34, fontSize: 12 }}
+                        onClick={async () => {
+                          setBusyConfirmId(p.id);
+                          try {
+                            await rejectProposal(p.id);
+                            setConfirmStates((prev) => ({
+                              ...prev,
+                              [p.id]: {
+                                status: "cancelled",
+                                badges: [{ label: "Ditolak", tone: "danger" }],
+                              },
+                            }));
+                            showToast("Proposal AI ditolak");
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : "Gagal menolak proposal"
+                            );
+                          } finally {
+                            setBusyConfirmId(null);
+                          }
+                        }}
+                      >
+                        <XIcon size={13} />
+                        <span>Tolak</span>
+                      </LiquidButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         {messages.map((msg) => {
           const isUser = msg.role === "user";
           return (
@@ -1186,9 +1548,20 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
                   </LiquidButton>
                   <LiquidButton
                     variant="glass"
-                    onClick={() => {
+                    disabled={busyConfirmId === msg.pendingConfirm.id}
+                    onClick={async () => {
                       const confirmObj = msg.pendingConfirm;
                       if (!confirmObj) return;
+                      if (confirmObj.onReject) {
+                        setBusyConfirmId(confirmObj.id);
+                        try {
+                          await confirmObj.onReject();
+                        } catch {
+                          // ignore reject error and still close card locally
+                        } finally {
+                          setBusyConfirmId(null);
+                        }
+                      }
                       setConfirmStates((prev) => ({
                         ...prev,
                         [confirmObj.id]: {
@@ -1202,6 +1575,69 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
                     <XIcon size={14} />
                     <span>Batal</span>
                   </LiquidButton>
+                </div>
+              )}
+
+              {msg.citations && msg.citations.length > 0 && (
+                <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 7 }}>
+                  {msg.citations.slice(0, 3).map((cit) => (
+                    <span
+                      key={cit.id}
+                      title={cit.snippet}
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 600,
+                        padding: "2px 7px",
+                        borderRadius: 999,
+                        background: "rgba(8, 61, 98, 0.08)",
+                        color: "#083d62",
+                      }}
+                    >
+                      {cit.title}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {!isUser && msg.id !== "welcome" && !msg.isLoading && !isDemoMode() && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 7 }}>
+                  {(["up", "down"] as const).map((rating) => {
+                    const selected = feedbackStates[msg.id] === rating;
+                    return (
+                      <button
+                        key={rating}
+                        type="button"
+                        aria-label={rating === "up" ? "Jawaban membantu" : "Jawaban kurang tepat"}
+                        onClick={() => {
+                          setFeedbackStates((prev) => ({ ...prev, [msg.id]: rating }));
+                          void sendFeedback({
+                            proposalId: msg.proposalId ?? null,
+                            userMessage: msg.userPrompt || "",
+                            aiReply: msg.text,
+                            rating,
+                          }).then(() => {
+                            showToast(
+                              rating === "up"
+                                ? "Terima kasih atas penilaiannya!"
+                                : "Masukan dicatat untuk perbaikan PawonAI"
+                            );
+                          });
+                        }}
+                        style={{
+                          border: "1px solid rgba(8, 61, 98, 0.14)",
+                          background: selected ? "rgba(8, 61, 98, 0.14)" : "rgba(255,255,255,0.55)",
+                          color: selected ? "#083d62" : "#52647c",
+                          borderRadius: 999,
+                          padding: "2px 8px",
+                          fontSize: 10.5,
+                          fontWeight: 650,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {rating === "up" ? "Membantu" : "Perbaiki"}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 

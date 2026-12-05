@@ -1,13 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { MenuFormScreen } from "@/components/organisms";
 import { DetailPageTemplate } from "@/components/templates";
 import { usePawonai } from "@/context/PawonaiContext";
+import { useProductDetail } from "@/hooks";
 
 export default function EditMenuPage() {
   const router = useRouter();
+  const { id } = useParams<{ id: string }>();
   const {
+    isLoggedIn,
     menus,
     setMenus,
     categories,
@@ -18,14 +21,16 @@ export default function EditMenuPage() {
     showToast,
     requestConfirm,
   } = usePawonai();
+  const fallbackMenu = menus.find((m) => m.id === id);
+  const { menu, isLoading } = useProductDetail(id, isLoggedIn, fallbackMenu);
 
   return (
     <DetailPageTemplate
       title="Edit Menu"
       notFoundMessage="Menu tidak ditemukan."
+      isLoading={isLoading}
       fallbackHref="/dapur"
-      renderContent={(id, handleBack) => {
-        const menu = menus.find((m) => m.id === id);
+      renderContent={(_, handleBack) => {
         if (!menu) return null;
         return (
           <MenuFormScreen

@@ -4,6 +4,7 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   apiFetch,
+  apiFetchList,
   mapIngredientToMaster,
   mapIngredientToStock,
   type BackendIngredient,
@@ -15,7 +16,7 @@ import { useOptimisticMutation } from "./useOptimisticMutation";
 export function useIngredients(enabled: boolean) {
   const ingredientsQuery = useQuery({
     queryKey: PAWON_KEYS.ingredients,
-    queryFn: () => apiFetch<BackendIngredient[]>("/ingredients"),
+    queryFn: () => apiFetchList<BackendIngredient>("/ingredients?limit=100"),
     enabled,
   });
 
@@ -52,9 +53,8 @@ export function useIngredients(enabled: boolean) {
               name: c.name,
               unit: c.unit,
               currentStock: 0,
-              lastUnitPrice: c.pricePerUnit,
+              lastUnitPrice: Math.max(0, Math.round(c.pricePerUnit)),
               minThreshold: 200,
-              trend: c.trend,
             }),
           })
         ),
@@ -64,8 +64,7 @@ export function useIngredients(enabled: boolean) {
             body: JSON.stringify({
               name: u.name,
               unit: u.unit,
-              lastUnitPrice: u.pricePerUnit,
-              trend: u.trend,
+              lastUnitPrice: Math.max(0, Math.round(u.pricePerUnit)),
             }),
           })
         ),
@@ -77,7 +76,14 @@ export function useIngredients(enabled: boolean) {
       return next.map((m) => {
         const existing = byId.get(m.id);
         return existing
-          ? { ...existing, name: m.name, unit: m.unit, lastUnitPrice: m.pricePerUnit, trend: m.trend, updatedAt: now }
+          ? {
+              ...existing,
+              name: m.name,
+              unit: m.unit,
+              lastUnitPrice: m.pricePerUnit,
+              trend: m.trend,
+              updatedAt: now,
+            }
           : {
               id: m.id,
               name: m.name,
@@ -91,7 +97,12 @@ export function useIngredients(enabled: boolean) {
             };
       });
     },
-    invalidateKeys: [PAWON_KEYS.products, PAWON_KEYS.logs],
+    invalidateKeys: [
+      PAWON_KEYS.products,
+      PAWON_KEYS.logs,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+    ],
     errorMessage: "Gagal sinkron bahan baku",
   });
 
@@ -117,7 +128,6 @@ export function useIngredients(enabled: boolean) {
               currentStock: c.qtyNum,
               lastUnitPrice: 0,
               minThreshold: c.minThreshold,
-              trend: "stabil",
             }),
           })
         ),
@@ -140,7 +150,14 @@ export function useIngredients(enabled: boolean) {
       return next.map((s) => {
         const existing = byId.get(s.id);
         return existing
-          ? { ...existing, name: s.name, unit: s.unit, currentStock: s.qtyNum, minThreshold: s.minThreshold, updatedAt: now }
+          ? {
+              ...existing,
+              name: s.name,
+              unit: s.unit,
+              currentStock: s.qtyNum,
+              minThreshold: s.minThreshold,
+              updatedAt: now,
+            }
           : {
               id: s.id,
               name: s.name,
@@ -154,7 +171,11 @@ export function useIngredients(enabled: boolean) {
             };
       });
     },
-    invalidateKeys: [PAWON_KEYS.logs],
+    invalidateKeys: [
+      PAWON_KEYS.logs,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+    ],
     errorMessage: "Gagal memperbarui stok",
   });
 

@@ -4,22 +4,26 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   apiFetch,
+  apiFetchList,
   mapProductToMenu,
   parseQtyNumber,
+  type BackendCategory,
   type BackendIngredient,
   type BackendProduct,
 } from "@/lib/api";
+import { isDemoMode } from "@/lib/mockBackend";
 import { calcMarginPercent, type MenuItem } from "@/types/pawonai";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
 
 export function useMenus(
   enabled: boolean,
-  backendIngredients: BackendIngredient[]
+  backendIngredients: BackendIngredient[],
+  backendCategories: BackendCategory[] = []
 ) {
   const productsQuery = useQuery({
     queryKey: PAWON_KEYS.products,
-    queryFn: () => apiFetch<BackendProduct[]>("/products"),
+    queryFn: () => apiFetchList<BackendProduct>("/products?limit=100"),
     enabled,
   });
 
@@ -48,7 +52,6 @@ export function useMenus(
               currentStock: 0,
               lastUnitPrice: Math.max(0, unitPrice),
               minThreshold: 200,
-              trend: "stabil",
             }),
           });
           currentIngs.push(match);
@@ -56,20 +59,38 @@ export function useMenus(
         recipeItems.push({ ingredientId: match.id, qtyPerUnit: qty });
       }
 
+      const matchedCat = backendCategories.find(
+        (c) => c.name.trim().toLowerCase() === (menu.category || "").trim().toLowerCase()
+      );
+
+      if (isDemoMode()) {
+        await apiFetch(isUpdate ? `/products/${menu.id}` : "/products", {
+          method: isUpdate ? "PUT" : "POST",
+          body: JSON.stringify({
+            name: menu.name,
+            category: menu.category || "Menu Utama",
+            sellingPrice: Math.max(1, Math.round(menu.sellPrice)),
+            unit: "porsi",
+            recipeItems,
+          }),
+        });
+        return;
+      }
+
       const payload = {
         name: menu.name,
-        category: menu.category || "Menu Utama",
+        categoryId: matchedCat?.id ?? null,
         sellingPrice: Math.max(1, Math.round(menu.sellPrice)),
         unit: "porsi",
-        recipeItems,
+        recipes: recipeItems,
       };
 
       await apiFetch(isUpdate ? `/products/${menu.id}` : "/products", {
-        method: isUpdate ? "PUT" : "POST",
+        method: isUpdate ? "PATCH" : "POST",
         body: JSON.stringify(payload),
       });
     },
-    [backendIngredients]
+    [backendCategories, backendIngredients]
   );
 
   const syncMenusMutation = useOptimisticMutation<
@@ -94,29 +115,40 @@ export function useMenus(
       const now = new Date().toISOString();
       return next.map((m) => {
         const existing = byId.get(m.id);
+        const mappedRecipes = m.ingredients.map((ing) => {
+          const parsed = parseQtyNumber(ing.qty);
+          const unitPrice = parsed.qty > 0 ? Math.round(ing.cost / parsed.qty) : ing.cost;
+          return {
+            ingredientId: `temp-${ing.item}`,
+            ingredientName: ing.item,
+            unit: parsed.unit,
+            qtyPerUnit: parsed.qty,
+            lastUnitPrice: unitPrice,
+            lineCost: ing.cost,
+            unitPrice,
+          };
+        });
         return {
           id: m.id,
           name: m.name,
+          categoryName: m.category,
           category: m.category,
           sellingPrice: m.sellPrice,
           unit: existing?.unit || "porsi",
           hpp: m.hpp,
           marginPct: calcMarginPercent(m.hpp, m.sellPrice),
-          recipeItems: m.ingredients.map((ing) => {
-            const parsed = parseQtyNumber(ing.qty);
-            return {
-              ingredientId: `temp-${ing.item}`,
-              ingredientName: ing.item,
-              unit: parsed.unit,
-              qtyPerUnit: parsed.qty,
-              unitPrice: parsed.qty > 0 ? Math.round(ing.cost / parsed.qty) : ing.cost,
-            };
-          }),
+          recipes: mappedRecipes,
+          recipeItems: mappedRecipes,
           createdAt: existing?.createdAt || now,
         };
       });
     },
-    invalidateKeys: [PAWON_KEYS.ingredients, PAWON_KEYS.logs],
+    invalidateKeys: [
+      PAWON_KEYS.ingredients,
+      PAWON_KEYS.logs,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+    ],
     errorMessage: "Gagal menyimpan menu",
   });
 

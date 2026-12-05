@@ -2,7 +2,14 @@
 
 import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, mapReminder, type BackendReminder } from "@/lib/api";
+import {
+  apiFetch,
+  apiFetchList,
+  mapReminder,
+  routeToReminderType,
+  type BackendReminder,
+} from "@/lib/api";
+import { isDemoMode } from "@/lib/mockBackend";
 import type { ReminderItem } from "@/types/pawonai";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
@@ -12,7 +19,7 @@ export function useReminders(enabled: boolean) {
 
   const remindersQuery = useQuery({
     queryKey: PAWON_KEYS.reminders,
-    queryFn: () => apiFetch<BackendReminder[]>("/reminders"),
+    queryFn: () => apiFetchList<BackendReminder>("/reminders"),
     enabled,
   });
 
@@ -35,16 +42,30 @@ export function useReminders(enabled: boolean) {
     mutationFn: ({ title, time, repeat, targetRoute }) =>
       apiFetch<BackendReminder>("/reminders", {
         method: "POST",
-        body: JSON.stringify({ title, time, repeat, targetRoute, active: true }),
+        body: JSON.stringify(
+          isDemoMode()
+            ? { title, time, repeat, targetRoute, active: true }
+            : {
+                title,
+                scheduleHhmm: time,
+                frequency: repeat,
+                reminderType: routeToReminderType(targetRoute),
+                isActive: true,
+              }
+        ),
       }),
     updater: (old = [], { tempId, title, time, repeat, targetRoute }) => [
       ...old,
       {
         id: tempId,
         title,
+        scheduleHhmm: time,
         time,
+        frequency: repeat,
         repeat,
+        reminderType: routeToReminderType(targetRoute),
         targetRoute,
+        isActive: true,
         active: true,
         lastTriggeredDate: null,
         createdAt: new Date().toISOString(),
@@ -64,10 +85,44 @@ export function useReminders(enabled: boolean) {
     mutationFn: ({ id, patch }) =>
       apiFetch<BackendReminder>(`/reminders/${id}`, {
         method: "PATCH",
-        body: JSON.stringify(patch),
+        body: JSON.stringify(
+          isDemoMode()
+            ? patch
+            : {
+                ...(patch.title !== undefined ? { title: patch.title } : {}),
+                ...(patch.time !== undefined ? { scheduleHhmm: patch.time } : {}),
+                ...(patch.repeat !== undefined ? { frequency: patch.repeat } : {}),
+                ...(patch.targetRoute !== undefined
+                  ? { reminderType: routeToReminderType(patch.targetRoute) }
+                  : {}),
+                ...(patch.active !== undefined ? { isActive: patch.active } : {}),
+              }
+        ),
       }),
     updater: (old = [], { id, patch }) =>
-      old.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      old.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+              ...(patch.time !== undefined
+                ? { scheduleHhmm: patch.time, time: patch.time }
+                : {}),
+              ...(patch.repeat !== undefined
+                ? { frequency: patch.repeat, repeat: patch.repeat }
+                : {}),
+              ...(patch.targetRoute !== undefined
+                ? {
+                    reminderType: routeToReminderType(patch.targetRoute),
+                    targetRoute: patch.targetRoute,
+                  }
+                : {}),
+              ...(patch.active !== undefined
+                ? { isActive: patch.active, active: patch.active }
+                : {}),
+            }
+          : r
+      ),
     errorMessage: "Gagal memperbarui pengingat",
   });
 

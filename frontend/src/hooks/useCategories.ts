@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch, type BackendCategory } from "@/lib/api";
+import { apiFetch, apiFetchList, type BackendCategory } from "@/lib/api";
 import { usePawonUiStore } from "@/store/usePawonUiStore";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
@@ -12,7 +12,7 @@ export function useCategories(enabled: boolean) {
 
   const categoriesQuery = useQuery({
     queryKey: PAWON_KEYS.categories,
-    queryFn: () => apiFetch<BackendCategory[]>("/categories"),
+    queryFn: () => apiFetchList<BackendCategory>("/categories?limit=100"),
     enabled,
   });
 

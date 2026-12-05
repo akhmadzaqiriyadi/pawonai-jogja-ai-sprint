@@ -10,6 +10,7 @@ import {
   type BackendAuthSession,
   type BackendUser,
 } from "@/lib/api";
+import { isDemoMode } from "@/lib/mockBackend";
 import { usePawonUiStore } from "@/store/usePawonUiStore";
 import { PAWON_KEYS } from "./queryKeys";
 
@@ -47,7 +48,9 @@ export function usePawonAuth() {
       }),
     onSuccess: (res) => {
       setAuthToken(res.token);
-      queryClient.setQueryData(PAWON_KEYS.storeProfile, res.storeProfile);
+      if (res.storeProfile) {
+        queryClient.setQueryData(PAWON_KEYS.storeProfile, res.storeProfile);
+      }
       queryClient.setQueryData<BackendAuthMe>(PAWON_KEYS.authMe, {
         user: res.user,
         storeProfile: res.storeProfile,
@@ -72,17 +75,32 @@ export function usePawonAuth() {
       fullName?: string;
       currentPin?: string;
       newPin?: string;
-    }) =>
-      apiFetch<BackendUser>("/auth/me", {
+    }) => {
+      const body = isDemoMode()
+        ? payload
+        : {
+            ...(payload.fullName?.trim()
+              ? { fullName: payload.fullName.trim() }
+              : {}),
+            ...(payload.newPin?.trim() ? { newPin: payload.newPin.trim() } : {}),
+          };
+      return apiFetch<BackendAuthMe | BackendUser>("/auth/me", {
         method: "PATCH",
-        body: JSON.stringify(payload),
-      }),
-    onSuccess: (updatedUser) => {
+        body: JSON.stringify(body),
+      });
+    },
+    onSuccess: (res) => {
+      const updatedUser: BackendUser =
+        "user" in res ? res.user : res;
       queryClient.setQueryData<BackendAuthMe>(PAWON_KEYS.authMe, (old) =>
-        old ? { ...old, user: updatedUser } : old
+        old ? { ...old, user: updatedUser } : { user: updatedUser }
       );
       void queryClient.invalidateQueries({
         queryKey: PAWON_KEYS.logs,
+        refetchType: "active",
+      });
+      void queryClient.invalidateQueries({
+        queryKey: PAWON_KEYS.storeProfile,
         refetchType: "active",
       });
     },

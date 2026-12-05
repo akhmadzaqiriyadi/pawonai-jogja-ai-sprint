@@ -7,6 +7,9 @@ import styles from "@/styles/pawonai.module.css";
 
 interface LiquidHeaderProps {
   title?: string;
+  greeting?: string;
+  timeWib?: string;
+  isSimulatedTime?: boolean;
   unreadCount?: number;
   onNotifClick: () => void;
   onAddClick: () => void;
@@ -21,6 +24,9 @@ function getTimeLabel(hour: number): string {
 
 export function LiquidHeader({
   title = "Ibu Sari",
+  greeting,
+  timeWib,
+  isSimulatedTime = false,
   unreadCount = 0,
   onNotifClick,
   onAddClick,
@@ -38,6 +44,7 @@ export function LiquidHeader({
   }, []);
 
   const shortName = title.trim().split(/\s+/).slice(-1)[0] || title;
+  const greetingPrefix = greeting?.trim() || (timeLabel ? `Halo ${timeLabel}` : "Halo");
 
   return (
     <header className={styles.floatingHeader}>
@@ -52,9 +59,26 @@ export function LiquidHeader({
             color: "#08182e",
             lineHeight: 1,
             whiteSpace: "nowrap",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
           }}
         >
-          {timeLabel ? `Halo ${timeLabel}, ${shortName} 👋` : `Halo, ${shortName} 👋`}
+          <span>{`${greetingPrefix}, ${shortName} 👋`}</span>
+          {isSimulatedTime && timeWib ? (
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                color: "#0369a1",
+                background: "rgba(14, 165, 233, 0.14)",
+                padding: "2px 6px",
+                borderRadius: 999,
+              }}
+            >
+              {timeWib} WIB
+            </span>
+          ) : null}
         </span>
       </div>
 

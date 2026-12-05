@@ -4,10 +4,14 @@ import { useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   apiFetch,
+  apiFetchList,
   mapOrderRecord,
+  type BackendAiCommandResponse,
+  type BackendAiProposal,
   type BackendOrder,
   type BackendParseOrdersResponse,
 } from "@/lib/api";
+import { isDemoMode } from "@/lib/mockBackend";
 import type { MenuItem, OrderStatus } from "@/types/pawonai";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
@@ -24,7 +28,7 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
 
   const ordersQuery = useQuery({
     queryKey: PAWON_KEYS.orders,
-    queryFn: () => apiFetch<BackendOrder[]>("/orders"),
+    queryFn: () => apiFetchList<BackendOrder>("/orders?limit=100"),
     enabled,
   });
 
@@ -34,11 +38,89 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
   );
 
   const parseOrdersMutation = useMutation({
-    mutationFn: (rawText: string) =>
-      apiFetch<BackendParseOrdersResponse>("/ai/parse-orders", {
+    mutationFn: async (rawText: string): Promise<BackendParseOrdersResponse> => {
+      if (isDemoMode()) {
+        return apiFetch<BackendParseOrdersResponse>("/ai/parse-orders", {
+          method: "POST",
+          body: JSON.stringify({ rawText }),
+        });
+      }
+
+      const aiRes = await apiFetch<BackendAiCommandResponse>("/ai/copilot", {
         method: "POST",
-        body: JSON.stringify({ rawText }),
-      }),
+        body: JSON.stringify({
+          message: `Catat pesanan WhatsApp berikut: ${rawText}`,
+          autoExecute: true,
+          history: [],
+        }),
+      });
+
+      if (!aiRes.executed && aiRes.proposal?.id) {
+        await apiFetch<BackendAiProposal>(`/ai/proposals/${aiRes.proposal.id}/accept`, {
+          method: "POST",
+        });
+      } else if (!aiRes.executed && aiRes.items?.length) {
+        const matchedItems = aiRes.items
+          .map((item) => {
+            const product =
+              (item.matchedId && menus.find((m) => m.id === item.matchedId)) ||
+              menus.find((m) =>
+                m.name.toLowerCase().includes(item.name.toLowerCase())
+              );
+            if (!product) return null;
+            return { productId: product.id, qty: Math.max(1, item.qty ?? 1) };
+          })
+          .filter((x): x is { productId: string; qty: number } => x !== null);
+
+        if (matchedItems.length > 0) {
+          await apiFetch<BackendOrder>("/orders", {
+            method: "POST",
+            body: JSON.stringify({
+              customerName: aiRes.customerName || "Pelanggan WA",
+              rawText,
+              status: "pending",
+              items: matchedItems,
+            }),
+          });
+        }
+      }
+
+      const items = (aiRes.items ?? []).map((it) => {
+        const matched =
+          (it.matchedId && menus.find((m) => m.id === it.matchedId)) ||
+          menus.find((m) => m.name.toLowerCase().includes(it.name.toLowerCase()));
+        const qty = it.qty ?? 1;
+        const unitPrice = matched?.sellPrice ?? it.unitPrice ?? 0;
+        return {
+          productId: matched?.id ?? it.matchedId ?? "",
+          productName: matched?.name ?? it.name,
+          qty,
+          subtotal: it.totalPrice ?? Math.round(unitPrice * qty),
+        };
+      });
+
+      const totalAmount = items.reduce((acc, it) => acc + it.subtotal, 0);
+      const totalEstimatedModal = items.reduce((acc, it) => {
+        const hpp = menus.find((m) => m.id === it.productId)?.hpp ?? 0;
+        return acc + Math.round(hpp * it.qty);
+      }, 0);
+
+      return {
+        parserMode: aiRes.parserMode || "gemini",
+        parsedOrders:
+          items.length > 0
+            ? [
+                {
+                  orderId: aiRes.proposal?.executedEntityId || `ord-${Date.now()}`,
+                  customerName: aiRes.customerName || "Pelanggan WA",
+                  items,
+                  totalAmount,
+                },
+              ]
+            : [],
+        totalEstimatedModal,
+      };
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: PAWON_KEYS.orders,
@@ -48,7 +130,49 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
         queryKey: PAWON_KEYS.logs,
         refetchType: "active",
       });
+      void queryClient.invalidateQueries({
+        queryKey: PAWON_KEYS.dashboardSummary,
+        refetchType: "active",
+      });
     },
+  });
+
+  const createOrderMutation = useOptimisticMutation<
+    BackendOrder[],
+    UpdateOrderInput
+  >({
+    queryKey: PAWON_KEYS.orders,
+    mutationFn: (payload) =>
+      apiFetch<BackendOrder>("/orders", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    updater: (old = [], payload) => {
+      const menuMap = new Map(menus.map((m) => [m.id, m]));
+      const items = payload.items.map((it) => {
+        const menu = menuMap.get(it.productId);
+        return {
+          productId: it.productId,
+          productName: menu?.name || "Menu",
+          qty: it.qty,
+          subtotal: Math.round((menu?.sellPrice ?? 0) * it.qty),
+        };
+      });
+      return [
+        {
+          id: `temp-ord-${Date.now()}`,
+          customerName: payload.customerName,
+          rawText: payload.rawText ?? "",
+          status: payload.status ?? "pending",
+          items,
+          totalAmount: items.reduce((acc, i) => acc + i.subtotal, 0),
+          createdAt: new Date().toISOString(),
+        },
+        ...old,
+      ];
+    },
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
+    errorMessage: "Gagal membuat pesanan baru",
   });
 
   const updateOrderMutation = useOptimisticMutation<
@@ -91,7 +215,7 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
         };
       });
     },
-    invalidateKeys: [PAWON_KEYS.logs],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
     errorMessage: "Gagal menyimpan perubahan pesanan",
   });
 
@@ -101,13 +225,13 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
   >({
     queryKey: PAWON_KEYS.orders,
     mutationFn: ({ id, status }) =>
-      apiFetch(`/orders/${id}/status`, {
+      apiFetch(isDemoMode() ? `/orders/${id}/status` : `/orders/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       }),
     updater: (old = [], { id, status }) =>
       old.map((o) => (o.id === id ? { ...o, status } : o)),
-    invalidateKeys: [PAWON_KEYS.logs],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
     errorMessage: "Gagal mengubah status order",
   });
 
@@ -115,13 +239,19 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
     queryKey: PAWON_KEYS.orders,
     mutationFn: (id) => apiFetch(`/orders/${id}`, { method: "DELETE" }),
     updater: (old = [], id) => old.filter((o) => o.id !== id),
-    invalidateKeys: [PAWON_KEYS.logs],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
     errorMessage: "Gagal menghapus order",
   });
 
   const parseOrdersFromAi = useCallback(
     (rawText: string) => parseOrdersMutation.mutateAsync(rawText),
     [parseOrdersMutation]
+  );
+
+  const createOrder = useCallback(
+    (payload: UpdateOrderInput) =>
+      createOrderMutation.mutateAsync(payload).then(() => undefined),
+    [createOrderMutation]
   );
 
   const updateOrder = useCallback(
@@ -145,6 +275,7 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
     orders,
     isParsingOrders: parseOrdersMutation.isPending,
     parseOrdersFromAi,
+    createOrder,
     updateOrder,
     updateOrderStatus,
     deleteOrder,

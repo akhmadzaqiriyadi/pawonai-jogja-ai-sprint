@@ -1,21 +1,26 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { MenuDetailScreen } from "@/components/organisms";
 import { DetailPageTemplate } from "@/components/templates";
 import { usePawonai } from "@/context/PawonaiContext";
+import { useProductDetail } from "@/hooks";
 
 export default function MenuDetailPage() {
   const router = useRouter();
-  const { showToast, requestConfirm, menus, setMenus, profile } = usePawonai();
+  const { id } = useParams<{ id: string }>();
+  const { isLoggedIn, showToast, requestConfirm, menus, setMenus, profile } =
+    usePawonai();
+  const fallbackMenu = menus.find((m) => m.id === id);
+  const { menu, isLoading } = useProductDetail(id, isLoggedIn, fallbackMenu);
 
   return (
     <DetailPageTemplate
       title="Detail Menu"
       notFoundMessage="Menu tidak ditemukan."
+      isLoading={isLoading}
       fallbackHref="/dapur"
-      renderContent={(id, handleBack) => {
-        const menu = menus.find((m) => m.id === id);
+      renderContent={(_, handleBack) => {
         if (!menu) return null;
         return (
           <MenuDetailScreen

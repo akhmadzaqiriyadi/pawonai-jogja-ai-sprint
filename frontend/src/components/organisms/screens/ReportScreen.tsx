@@ -22,7 +22,10 @@ import {
   ZapIcon,
 } from "@/components/atoms";
 import { SubScreenHeader } from "@/components/molecules";
+import { useAnalyticsReport } from "@/hooks";
+import type { BackendAiInsights } from "@/lib/api";
 import { filterSalesByPeriod, type ReportPeriodKey } from "@/lib/pawonHelpers";
+import { usePawonUiStore } from "@/store/usePawonUiStore";
 import styles from "@/styles/pawonai.module.css";
 import {
   calcMarginPercent,
@@ -44,6 +47,7 @@ interface ReportScreenProps {
   masterIngredients: MasterIngredient[];
   sales?: SaleRecord[];
   avgMargin: number;
+  aiInsights?: BackendAiInsights | null;
   onBack: () => void;
   onExportCsv: () => void;
   onSelectMenu: (menu: MenuItem) => void;
@@ -58,6 +62,20 @@ const PERIOD_LABELS: Record<PeriodKey, string> = {
   all: "Semua Riwayat",
 };
 
+const PERIOD_DAYS: Record<PeriodKey, number> = {
+  "7d": 7,
+  "30d": 30,
+  "90d": 90,
+  all: 365,
+};
+
+const QUADRANT_BADGE: Record<string, { label: string; color: string; bg: string }> = {
+  star: { label: "STAR", color: "#047857", bg: "rgba(16, 185, 129, 0.14)" },
+  plowhorse: { label: "LARIS", color: "#0369a1", bg: "rgba(14, 165, 233, 0.14)" },
+  puzzle: { label: "CUAN TINGGI", color: "#6d28d9", bg: "rgba(124, 58, 237, 0.14)" },
+  dog: { label: "EVALUASI", color: "#b45309", bg: "rgba(245, 158, 11, 0.16)" },
+};
+
 export function ReportScreen({
   profile,
   menus,
@@ -65,26 +83,60 @@ export function ReportScreen({
   masterIngredients,
   sales = [],
   avgMargin,
+  aiInsights = null,
   onBack,
   onExportCsv,
   onSelectMenu,
   onAutoFixLowMargin,
   onRestockLow,
 }: ReportScreenProps) {
+  const hasSession = usePawonUiStore((s) => s.hasSession);
   const [period, setPeriod] = useState<PeriodKey>("7d");
   const [search, setSearch] = useState("");
+
+  const { analyticsReport } = useAnalyticsReport(hasSession, PERIOD_DAYS[period]);
 
   const filteredSales = useMemo(
     () => filterSalesByPeriod(sales, period),
     [sales, period]
   );
 
-  const totalOmzet = filteredSales.reduce((acc, s) => acc + s.totalRevenue, 0);
-  const totalLaba = filteredSales.reduce((acc, s) => acc + s.totalProfit, 0);
-  const totalHpp = filteredSales.reduce((acc, s) => acc + s.totalHpp, 0);
+  const summary = analyticsReport?.summary;
+  const totalOmzet = summary
+    ? summary.totalRevenue
+    : filteredSales.reduce((acc, s) => acc + s.totalRevenue, 0);
+  const totalLaba = summary
+    ? summary.totalProfit
+    : filteredSales.reduce((acc, s) => acc + s.totalProfit, 0);
+  const totalHpp = summary
+    ? summary.totalHpp
+    : filteredSales.reduce((acc, s) => acc + s.totalHpp, 0);
+  const effectiveAvgMargin = summary ? Math.round(summary.avgMarginPct) : avgMargin;
 
   const series = useMemo(() => {
     const label = PERIOD_LABELS[period];
+    if (analyticsReport?.dailySeries && analyticsReport.dailySeries.length > 0) {
+      const points = analyticsReport.dailySeries.map((pt) => {
+        const parsedDate = Date.parse(pt.date);
+        const name = Number.isFinite(parsedDate)
+          ? new Date(parsedDate).toLocaleDateString("id-ID", {
+              day: "numeric",
+              month: "short",
+            })
+          : pt.date;
+        return {
+          name,
+          omzet: Math.round(pt.revenue / 1000),
+          laba: Math.round(pt.profit / 1000),
+        };
+      });
+      return {
+        label,
+        growth: `${summary?.salesCount ?? filteredSales.length} transaksi tercatat`,
+        points,
+      };
+    }
+
     const points =
       filteredSales.length > 0
         ? [...filteredSales].reverse().map((s, idx) => {
@@ -107,7 +159,7 @@ export function ReportScreen({
       growth: `${filteredSales.length} transaksi tercatat`,
       points,
     };
-  }, [period, filteredSales]);
+  }, [analyticsReport, filteredSales, period, summary]);
 
   const lowMarginMenus = menus.filter(
     (m) => calcMarginPercent(m.hpp, m.sellPrice) < profile.targetMargin
@@ -127,6 +179,13 @@ export function ReportScreen({
   );
 
   const categoryBreakdown = useMemo(() => {
+    if (analyticsReport?.categoryBreakdown && analyticsReport.categoryBreakdown.length > 0) {
+      return analyticsReport.categoryBreakdown.map((c) => ({
+        category: c.categoryName,
+        subLabel: `${c.unitsSold} porsi terjual · Omzet ${formatRp(c.revenue)}`,
+        avgMargin: Math.round(c.marginPct),
+      }));
+    }
     const map = new Map<string, { count: number; marginSum: number }>();
     menus.forEach((m) => {
       const prev = map.get(m.category) || { count: 0, marginSum: 0 };
@@ -137,10 +196,10 @@ export function ReportScreen({
     });
     return Array.from(map.entries()).map(([cat, val]) => ({
       category: cat,
-      count: val.count,
+      subLabel: `${val.count} menu aktif`,
       avgMargin: Math.round(val.marginSum / Math.max(1, val.count)),
     }));
-  }, [menus]);
+  }, [analyticsReport, menus]);
 
   const filteredMenus = menus.filter(
     (m) =>
@@ -173,7 +232,9 @@ export function ReportScreen({
     masterIngredients.length > 0
       ? (masterIngredients.length - risingIngredients.length) / masterIngredients.length
       : 1;
-  const erpHealthScore = Math.round((menuRatio * 0.45 + stockRatio * 0.35 + priceRatio * 0.2) * 100);
+  const erpHealthScore =
+    aiInsights?.businessScore ??
+    Math.round((menuRatio * 0.45 + stockRatio * 0.35 + priceRatio * 0.2) * 100);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -211,14 +272,16 @@ export function ReportScreen({
         <div className={styles.card} style={{ gap: 4, padding: 12, minWidth: 0 }}>
           <div style={{ fontSize: 10.5, fontWeight: 700, color: "#52647c" }}>ESTIMASI LABA BERSIH</div>
           <div style={{ fontSize: 15.5, fontWeight: 800, color: "#083d62", overflowWrap: "anywhere" }}>{formatRp(totalLaba)}</div>
-          <div style={{ fontSize: 11, fontWeight: 650, color: "#52647c" }}>Rata-rata margin {avgMargin}%</div>
+          <div style={{ fontSize: 11, fontWeight: 650, color: "#52647c" }}>Rata-rata margin {effectiveAvgMargin}%</div>
         </div>
 
         <div className={styles.card} style={{ gap: 4, padding: 12, minWidth: 0 }}>
           <div style={{ fontSize: 10.5, fontWeight: 700, color: "#52647c" }}>TOTAL MODAL (HPP)</div>
           <div style={{ fontSize: 15.5, fontWeight: 800, color: "#08182e", overflowWrap: "anywhere" }}>{formatRp(totalHpp)}</div>
           <div style={{ fontSize: 11, fontWeight: 650, color: "#52647c" }}>
-            {totalOmzet > 0 ? Math.round((totalHpp / totalOmzet) * 100) : 0}% dari omzet
+            {summary
+              ? `Food Cost ${Math.round(summary.foodCostRatioPct)}% (${summary.foodCostStatus})`
+              : `${totalOmzet > 0 ? Math.round((totalHpp / totalOmzet) * 100) : 0}% dari omzet`}
           </div>
         </div>
 
@@ -264,12 +327,20 @@ export function ReportScreen({
           </span>
         </div>
 
+        {analyticsReport?.aiSummary && (
+          <div style={{ fontSize: 12.5, lineHeight: 1.45, color: "#0f2744", fontWeight: 550 }}>
+            {analyticsReport.aiSummary}
+          </div>
+        )}
+
         <div className={styles.rowLine} style={{ alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, lineHeight: 1.45, color: "#334155" }}>
             <strong style={{ color: "#08182e" }}>Paling Untung:</strong>{" "}
-            {starMenu
-              ? `${starMenu.name} (Margin ${calcMarginPercent(starMenu.hpp, starMenu.sellPrice)}%, untung ${formatRp(starMenu.sellPrice - starMenu.hpp)}/porsi).`
-              : "Belum ada menu."}
+            {aiInsights?.bestMarginProduct
+              ? aiInsights.bestMarginProduct
+              : starMenu
+                ? `${starMenu.name} (Margin ${calcMarginPercent(starMenu.hpp, starMenu.sellPrice)}%, untung ${formatRp(starMenu.sellPrice - starMenu.hpp)}/porsi).`
+                : "Belum ada menu."}
           </div>
           <span className={`${styles.badge} ${styles.badgeOk}`} style={{ flexShrink: 0 }}>
             <CheckIcon size={11} />
@@ -279,9 +350,11 @@ export function ReportScreen({
         <div className={styles.rowLine} style={{ alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, lineHeight: 1.45, color: "#334155" }}>
             <strong style={{ color: "#08182e" }}>Perlu Cek Harga:</strong>{" "}
-            {criticalMenu
-              ? `${criticalMenu.name} baru ${calcMarginPercent(criticalMenu.hpp, criticalMenu.sellPrice)}% (target ${profile.targetMargin}%). Naikkan ke ${formatRp(suggestedCriticalPrice)} bisa tambah untung ~${formatRp((suggestedCriticalPrice - criticalMenu.sellPrice) * 30 * 30)}/bulan.`
-              : `Semua ${menus.length} menu sudah aman di atas target ${profile.targetMargin}%.`}
+            {aiInsights?.lowMarginAlerts?.length
+              ? aiInsights.lowMarginAlerts.join(" · ")
+              : criticalMenu
+                ? `${criticalMenu.name} baru ${calcMarginPercent(criticalMenu.hpp, criticalMenu.sellPrice)}% (target ${profile.targetMargin}%). Naikkan ke ${formatRp(suggestedCriticalPrice)} bisa tambah untung ~${formatRp((suggestedCriticalPrice - criticalMenu.sellPrice) * 30 * 30)}/bulan.`
+                : `Semua ${menus.length} menu sudah aman di atas target ${profile.targetMargin}%.`}
           </div>
           {criticalMenu && (
             <span className={`${styles.badge} ${styles.badgeWarn}`} style={{ flexShrink: 0 }}>
@@ -293,11 +366,23 @@ export function ReportScreen({
         <div className={styles.rowLine} style={{ alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, lineHeight: 1.45, color: "#334155" }}>
             <strong style={{ color: "#08182e" }}>Belanja &amp; Stok:</strong>{" "}
-            {risingIngredients.length > 0
-              ? `${risingIngredients.length} bahan lagi naik (${risingIngredients.map((i) => i.name).slice(0, 2).join(", ")}) & ${lowStocks.length} stok hampir habis.`
-              : `Harga bahan stabil & ${lowStocks.length} stok hampir habis.`}
+            {aiInsights?.recommendation
+              ? aiInsights.recommendation
+              : risingIngredients.length > 0
+                ? `${risingIngredients.length} bahan lagi naik (${risingIngredients.map((i) => i.name).slice(0, 2).join(", ")}) & ${lowStocks.length} stok hampir habis.`
+                : `Harga bahan stabil & ${lowStocks.length} stok hampir habis.`}
           </div>
         </div>
+
+        {analyticsReport?.recommendations && analyticsReport.recommendations.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingTop: 2 }}>
+            {analyticsReport.recommendations.slice(0, 3).map((rec, idx) => (
+              <div key={idx} style={{ fontSize: 12, color: "#334155", lineHeight: 1.4 }}>
+                • {rec}
+              </div>
+            ))}
+          </div>
+        )}
 
         {(criticalMenu && onAutoFixLowMargin) || (lowStocks.length > 0 && onRestockLow) ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 4 }}>
@@ -322,6 +407,55 @@ export function ReportScreen({
           </div>
         ) : null}
       </div>
+
+      {/* Menu Engineering Matrix (Kasavana & Smith) from Backend Analytics */}
+      {analyticsReport?.menuEngineering && analyticsReport.menuEngineering.length > 0 && (
+        <div className={styles.card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#52647c" }}>
+              MENU ENGINEERING MATRIX
+            </span>
+            <span style={{ fontSize: 11, fontWeight: 650, color: "#083d62" }}>
+              Star {analyticsReport.menuEngineeringSummary.starCount} · Laris {analyticsReport.menuEngineeringSummary.plowhorseCount} · Puzzle {analyticsReport.menuEngineeringSummary.puzzleCount} · Dog {analyticsReport.menuEngineeringSummary.dogCount}
+            </span>
+          </div>
+          {analyticsReport.menuEngineering.map((item) => {
+            const qMeta = QUADRANT_BADGE[item.quadrant.toLowerCase()] ?? {
+              label: item.quadrant.toUpperCase(),
+              color: "#475569",
+              bg: "rgba(100, 116, 139, 0.14)",
+            };
+            return (
+              <div key={item.productId} className={styles.rowLine} style={{ alignItems: "flex-start", gap: 8 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 650, color: "#08182e" }}>
+                    {item.productName}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "#52647c" }}>
+                    {item.unitsSold} terjual · Profit {formatRp(item.totalProfit)} · Margin {Math.round(item.marginPct)}%
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "#083d62", marginTop: 2 }}>
+                    {item.actionAdvice}
+                  </div>
+                </div>
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 750,
+                    padding: "3px 8px",
+                    borderRadius: 999,
+                    background: qMeta.bg,
+                    color: qMeta.color,
+                    flexShrink: 0,
+                  }}
+                >
+                  {qMeta.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Recharts AreaChart: Omzet vs Laba */}
       <div className={styles.card}>
@@ -422,7 +556,7 @@ export function ReportScreen({
             <div key={item.category} className={styles.rowLine}>
               <div>
                 <div style={{ fontSize: 13.5, fontWeight: 650, color: "#08182e" }}>{item.category}</div>
-                <div style={{ fontSize: 11.5, color: "#52647c" }}>{item.count} menu aktif</div>
+                <div style={{ fontSize: 11.5, color: "#52647c" }}>{item.subLabel}</div>
               </div>
               <span className={`${styles.badge} ${item.avgMargin < profile.targetMargin ? styles.badgeWarn : ""}`}>
                 Avg +{item.avgMargin}%

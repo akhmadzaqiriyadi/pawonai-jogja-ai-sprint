@@ -8,6 +8,7 @@ import type {
   OrderRecord,
   OrderStatus,
   PurchaseRecord,
+  ReminderItem,
   SaleRecord,
   ShoppingItem,
   StockItem,
@@ -67,6 +68,46 @@ interface ApiEnvelope<T> {
   success: boolean;
   data?: T;
   error?: string;
+}
+
+export interface ApiPaginatedResponse<T> {
+  success?: boolean;
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  unreadCount?: number;
+}
+
+export interface BackendHealthResponse {
+  success: boolean;
+  service: string;
+  status: string;
+  database: string;
+  redis: string;
+  version: string;
+  timestamp: string;
+}
+
+export async function fetchBackendHealth(): Promise<BackendHealthResponse> {
+  if (isDemoMode()) {
+    return {
+      success: true,
+      service: "pawon-ai-demo",
+      status: "ok",
+      database: "demo",
+      redis: "demo",
+      version: "0.1.0",
+      timestamp: new Date().toISOString(),
+    };
+  }
+  const res = await fetch("/api/v1/health", { credentials: "same-origin" });
+  const json = (await res.json().catch(() => null)) as BackendHealthResponse | null;
+  if (!res.ok || !json) {
+    throw new ApiError(res.status, "Gagal memeriksa status layanan backend");
+  }
+  return json;
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -166,37 +207,76 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new ApiError(res.status, msg);
   }
 
-  if (json && "data" in json) {
+  if (json && "data" in json && json.data !== undefined) {
     return json.data as T;
   }
   return json as unknown as T;
 }
 
+export async function apiFetchList<T>(path: string, init: RequestInit = {}): Promise<T[]> {
+  const res = await apiFetch<T[] | ApiPaginatedResponse<T>>(path, init);
+  if (Array.isArray(res)) {
+    return res;
+  }
+  if (res && typeof res === "object" && Array.isArray(res.items)) {
+    return res.items;
+  }
+  return [];
+}
+
+export async function apiFetchPage<T>(
+  path: string,
+  init: RequestInit = {}
+): Promise<ApiPaginatedResponse<T>> {
+  const res = await apiFetch<T[] | ApiPaginatedResponse<T>>(path, init);
+  if (Array.isArray(res)) {
+    return {
+      items: res,
+      total: res.length,
+      page: 1,
+      limit: res.length,
+      totalPages: 1,
+    };
+  }
+  return res;
+}
+
 // ============================================================================
-// Backend DTOs
+// Backend DTOs (Aligned with Deployed OpenAPI 3.1.0 Spec)
 // ============================================================================
 
 export interface BackendStoreProfile {
-  name: string;
-  owner: string;
-  location: string;
-  market: string;
-  targetMargin: number;
+  id?: string;
+  storeName?: string;
+  ownerName?: string;
+  phone?: string;
+  address?: string;
+  targetMarginPct?: number;
+  demoTimeOverride?: string | null;
   updatedAt: string;
+  // Legacy mock-compatible aliases
+  name?: string;
+  owner?: string;
+  location?: string;
+  market?: string;
+  targetMargin?: number;
 }
 
 export interface BackendCategory {
   id: string;
   name: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface BackendSupplier {
   id: string;
   name: string;
-  category: string;
-  market: string;
+  marketLocation?: string;
   phone: string;
+  notes?: string;
+  category?: string;
+  market?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -207,8 +287,13 @@ export interface BackendIngredient {
   unit: string;
   currentStock: number;
   lastUnitPrice: number;
+  previousUnitPrice?: number;
+  priceDeltaPct?: number;
   minThreshold: number;
-  trend: "naik" | "stabil" | "turun";
+  isLowStock?: boolean;
+  supplierId?: string | null;
+  supplierName?: string | null;
+  trend?: "naik" | "stabil" | "turun";
   createdAt: string;
   updatedAt: string;
 }
@@ -218,38 +303,58 @@ export interface BackendRecipeItem {
   ingredientName: string;
   unit: string;
   qtyPerUnit: number;
-  unitPrice: number;
+  lastUnitPrice?: number;
+  lineCost?: number;
+  unitPrice?: number;
 }
 
 export interface BackendProduct {
   id: string;
   name: string;
-  category: string;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  category?: string;
   sellingPrice: number;
   unit: string;
   hpp: number;
+  marginAmount?: number;
   marginPct: number;
-  recipeItems: BackendRecipeItem[];
+  recipes?: BackendRecipeItem[];
+  recipeItems?: BackendRecipeItem[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface BackendShoppingItem {
   id: string;
   name: string;
-  qty: string;
+  qtyAmount?: number;
+  unit?: string;
+  qty?: string;
   estimatedCost: number;
-  supplier: string;
-  checked: boolean;
+  supplierId?: string | null;
+  supplierName?: string | null;
+  supplier?: string;
+  isChecked?: boolean;
+  checked?: boolean;
+  notes?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface BackendSaleLineItem {
+  id?: string;
   productId: string;
   productName: string;
   qty: number;
-  sellPrice: number;
-  hpp: number;
+  unit?: string;
+  unitPrice?: number;
+  unitHpp?: number;
+  sellPrice?: number;
+  hpp?: number;
+  subtotalRevenue?: number;
+  subtotalHpp?: number;
+  subtotalProfit?: number;
 }
 
 export interface BackendSale {
@@ -259,15 +364,20 @@ export interface BackendSale {
   totalHpp: number;
   totalProfit: number;
   note: string;
-  source: "pos" | "ai-chat";
+  source?: "pos" | "ai-chat";
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface BackendActivityLog {
   id: string;
   title: string;
-  detail: string;
-  type: ActivityLogType;
+  description?: string;
+  detail?: string;
+  activityType?: string;
+  type?: ActivityLogType;
+  actionLabel?: string;
+  amountIdr?: number;
   createdAt: string;
 }
 
@@ -276,26 +386,28 @@ export interface BackendUser {
   phone: string;
   fullName: string;
   role: string;
-  isActive: boolean;
-  createdAt: string;
+  isActive?: boolean;
+  createdAt?: string;
 }
 
 export interface BackendAuthSession {
   token: string;
   expiresAt: string;
   user: BackendUser;
-  storeProfile: BackendStoreProfile;
+  storeProfile?: BackendStoreProfile;
 }
 
 export interface BackendAuthMe {
   user: BackendUser;
-  storeProfile: BackendStoreProfile;
+  storeProfile?: BackendStoreProfile;
 }
 
 export interface BackendOrderItem {
+  id?: string;
   productId: string;
   productName: string;
   qty: number;
+  unit?: string;
   subtotal: number;
 }
 
@@ -307,6 +419,7 @@ export interface BackendOrder {
   status: OrderStatus;
   items: BackendOrderItem[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface BackendParseOrdersResponse {
@@ -321,6 +434,7 @@ export interface BackendParseOrdersResponse {
 }
 
 export interface BackendPurchaseItem {
+  id?: string;
   ingredientId: string;
   ingredientName: string;
   unit: string;
@@ -330,13 +444,25 @@ export interface BackendPurchaseItem {
   priceDeltaPct: number;
 }
 
+export interface BackendPurchase {
+  id: string;
+  sourceType: "receipt_photo" | "voice_note" | "manual";
+  rawTranscript: string;
+  totalSpent: number;
+  items: BackendPurchaseItem[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface BackendNotification {
   id: string;
-  kind: string;
+  notifType?: string;
+  kind?: string;
   title: string;
   message: string;
-  severity: "info" | "warn" | "critical" | "success";
-  read: boolean;
+  severity?: "info" | "warn" | "critical" | "success";
+  isRead?: boolean;
+  read?: boolean;
   createdAt: string;
 }
 
@@ -349,6 +475,251 @@ export interface RealtimeWsEvent {
   notificationId?: string | null;
   invalidateKeys: string[];
   createdAt: string;
+}
+
+export interface BackendReminder {
+  id: string;
+  title: string;
+  scheduleHhmm?: string;
+  time?: string;
+  frequency?: "harian" | "mingguan" | "sekali" | string;
+  repeat?: "harian" | "mingguan" | "sekali";
+  reminderType?: string;
+  targetRoute?: "/belanja" | "/kasir" | "/stok" | "/scan" | "/laporan";
+  isActive?: boolean;
+  active?: boolean;
+  lastTriggeredDate?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+// --- New Deployed Backend DTOs (Dashboard, Demo Clock, Analytics, AI) ---
+
+export interface BackendDemoClock {
+  demoTimeOverride?: string | null;
+  effectiveTimeWib: string;
+  period: string;
+  greeting: string;
+  isSimulated: boolean;
+}
+
+export interface BackendDashboardSummary {
+  totalRevenue: number;
+  totalHpp: number;
+  totalProfit: number;
+  avgMarginPct: number;
+  salesCount: number;
+  pendingOrdersCount: number;
+  shoppingItemsCount: number;
+  lowStockCount: number;
+  lowStockIngredients: BackendIngredient[];
+  demoClock: BackendDemoClock;
+}
+
+export interface BackendAiInsights {
+  businessScore: number;
+  bestMarginProduct?: string | null;
+  estimatedRestockCost: number;
+  lowMarginAlerts: string[];
+  lowStockAlerts: string[];
+  recommendation: string;
+}
+
+export interface BackendAnalyticsSummary {
+  days: number;
+  totalRevenue: number;
+  totalHpp: number;
+  totalProfit: number;
+  avgMarginPct: number;
+  foodCostRatioPct: number;
+  foodCostStatus: string;
+  targetMarginPct: number;
+  salesCount: number;
+  totalUnitsSold: number;
+  ordersCount: number;
+  totalPurchases: number;
+}
+
+export interface BackendDailyAnalyticsPoint {
+  date: string;
+  revenue: number;
+  hpp: number;
+  profit: number;
+  purchasesSpent: number;
+  salesCount: number;
+}
+
+export interface BackendCategoryAnalytics {
+  categoryId?: string | null;
+  categoryName: string;
+  revenue: number;
+  hpp: number;
+  profit: number;
+  unitsSold: number;
+  marginPct: number;
+  revenueSharePct: number;
+}
+
+export interface BackendMenuEngineeringItem {
+  productId: string;
+  productName: string;
+  categoryName?: string | null;
+  unitsSold: number;
+  sellingPrice: number;
+  hpp: number;
+  contributionMargin: number;
+  marginPct: number;
+  foodCostPct: number;
+  totalRevenue: number;
+  totalProfit: number;
+  quadrant: "star" | "plowhorse" | "puzzle" | "dog" | string;
+  actionAdvice: string;
+}
+
+export interface BackendMenuEngineeringSummary {
+  avgUnitsSold: number;
+  avgContributionMargin: number;
+  starCount: number;
+  plowhorseCount: number;
+  puzzleCount: number;
+  dogCount: number;
+}
+
+export interface BackendAnalyticsReport {
+  summary: BackendAnalyticsSummary;
+  dailySeries: BackendDailyAnalyticsPoint[];
+  categoryBreakdown: BackendCategoryAnalytics[];
+  menuEngineering: BackendMenuEngineeringItem[];
+  menuEngineeringSummary: BackendMenuEngineeringSummary;
+  aiSummary: string;
+  recommendations: string[];
+}
+
+export interface BackendRagCitation {
+  id: string;
+  title: string;
+  category: string;
+  sourceRef: string;
+  snippet: string;
+  score: number;
+}
+
+export interface BackendParsedAiItem {
+  name: string;
+  qty?: number;
+  unit?: string;
+  unitPrice?: number;
+  totalPrice?: number;
+  matchedId?: string | null;
+}
+
+export interface BackendAiProposal {
+  id: string;
+  intent: string;
+  parserMode: string;
+  confidence: number;
+  transcript: string;
+  summary: string;
+  assistantReply: string;
+  status: "pending" | "accepted" | "rejected" | "executed" | string;
+  payloadJson?: unknown;
+  executedEntityId?: string | null;
+  createdAt: string;
+  resolvedAt?: string | null;
+}
+
+export interface BackendAiCommandResponse {
+  success: boolean;
+  executed: boolean;
+  proposal?: BackendAiProposal | null;
+  intent: string;
+  parserMode?: string;
+  confidence?: number;
+  normalizedTranscript?: string;
+  summary?: string;
+  assistantReply?: string;
+  requiresConfirmation?: boolean;
+  items?: BackendParsedAiItem[];
+  customerName?: string | null;
+  reminderTimeHhmm?: string | null;
+  reminderFrequency?: string | null;
+  citations?: BackendRagCitation[];
+}
+
+export interface BackendChatTurn {
+  role: "user" | "assistant" | string;
+  content: string;
+}
+
+export interface BackendCopilotPayload {
+  message: string;
+  autoExecute?: boolean;
+  history?: BackendChatTurn[];
+}
+
+export interface BackendVoiceCommandPayload {
+  transcript?: string | null;
+  audioBase64?: string | null;
+  mimeType?: string | null;
+  autoExecute?: boolean;
+}
+
+export interface BackendScanReceiptPayload {
+  imageBase64?: string | null;
+  mimeType?: string | null;
+  ocrHint?: string | null;
+  autoExecute?: boolean;
+}
+
+export interface BackendAiFeedbackPayload {
+  proposalId?: string | null;
+  userMessage: string;
+  aiReply: string;
+  rating: "up" | "down" | string;
+  correctionNote?: string | null;
+}
+
+export interface BackendAiFeedbackDto {
+  id: string;
+  proposalId?: string | null;
+  userMessage: string;
+  aiReply: string;
+  rating: string;
+  correctionNote?: string | null;
+  createdAt: string;
+}
+
+export interface BackendPosCartItemInput {
+  productId?: string | null;
+  productName?: string | null;
+  qty?: number | null;
+}
+
+export interface BackendPosSuggestPayload {
+  cartItems?: BackendPosCartItemInput[];
+  customerNote?: string | null;
+  limit?: number | null;
+}
+
+export interface BackendPosSuggestionItem {
+  productId: string;
+  productName: string;
+  categoryName?: string | null;
+  sellingPrice: number;
+  hpp: number;
+  marginPct: number;
+  coOccurrenceCount: number;
+  bundleTag: string;
+  reason: string;
+  pitchScript: string;
+  confidence: number;
+}
+
+export interface BackendPosSuggestResponse {
+  success: boolean;
+  parserMode: string;
+  strategySummary: string;
+  suggestions: BackendPosSuggestionItem[];
 }
 
 export function getPawonWsUrl(): string {
@@ -377,48 +748,59 @@ export function getPawonWsUrl(): string {
   return `ws://127.0.0.1:8080/api/v1/pawon/ws${suffix}`;
 }
 
-export interface BackendReminder {
-  id: string;
-  title: string;
-  time: string;
-  repeat: "harian" | "mingguan" | "sekali";
-  targetRoute: "/belanja" | "/kasir" | "/stok" | "/scan" | "/laporan";
-  active: boolean;
-  lastTriggeredDate?: string | null;
-  createdAt: string;
+export function reminderTypeToRoute(
+  reminderType?: string
+): ReminderItem["targetRoute"] {
+  switch ((reminderType || "").toLowerCase()) {
+    case "kasir":
+    case "jualan":
+    case "penjualan":
+      return "/kasir";
+    case "stok":
+      return "/stok";
+    case "scan":
+    case "nota":
+      return "/scan";
+    case "laporan":
+      return "/laporan";
+    default:
+      return "/belanja";
+  }
 }
 
-export function mapReminder(r: BackendReminder): import("@/types/pawonai").ReminderItem {
+export function routeToReminderType(
+  route?: ReminderItem["targetRoute"]
+): string {
+  switch (route) {
+    case "/kasir":
+      return "kasir";
+    case "/stok":
+      return "stok";
+    case "/scan":
+      return "scan";
+    case "/laporan":
+      return "laporan";
+    default:
+      return "belanja";
+  }
+}
+
+export function dataUrlToBase64(
+  dataUrl: string
+): { base64: string; mimeType: string } | null {
+  const trimmed = dataUrl.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/^data:([^;]+);base64,(.+)$/);
+  if (match) {
+    return {
+      mimeType: match[1] || "image/jpeg",
+      base64: match[2],
+    };
+  }
   return {
-    id: r.id,
-    title: r.title,
-    time: r.time,
-    repeat: r.repeat,
-    targetRoute: r.targetRoute,
-    active: r.active,
-    lastTriggeredDate: r.lastTriggeredDate ?? undefined,
+    mimeType: "image/jpeg",
+    base64: trimmed,
   };
-}
-
-export function mapNotification(n: BackendNotification): NotificationItem {
-  return {
-    id: n.id,
-    title: n.title,
-    message: n.message,
-    time: formatRelativeTime(n.createdAt),
-    read: n.read,
-    kind: n.kind,
-    severity: n.severity,
-  };
-}
-
-export interface BackendPurchase {
-  id: string;
-  sourceType: "receipt_photo" | "voice_note" | "manual";
-  rawTranscript: string;
-  totalSpent: number;
-  items: BackendPurchaseItem[];
-  createdAt: string;
 }
 
 // ============================================================================
@@ -440,21 +822,28 @@ export function formatRelativeTime(iso: string): string {
 
 export function mapStoreProfile(p: BackendStoreProfile): StoreProfile {
   return {
-    name: p.name,
-    owner: p.owner,
-    location: p.location,
-    market: p.market,
-    targetMargin: p.targetMargin,
+    name: p.storeName ?? p.name ?? "PawonAI Warung Jogja",
+    owner: p.ownerName ?? p.owner ?? "Bu Sari",
+    location: p.address ?? p.location ?? "Yogyakarta",
+    market: p.market ?? "Pasar Beringharjo",
+    targetMargin: Math.round(p.targetMarginPct ?? p.targetMargin ?? 35),
   };
 }
 
 export function mapIngredientToMaster(i: BackendIngredient): MasterIngredient {
+  const derivedTrend: "naik" | "stabil" | "turun" =
+    i.trend ??
+    ((i.priceDeltaPct ?? 0) > 1
+      ? "naik"
+      : (i.priceDeltaPct ?? 0) < -1
+        ? "turun"
+        : "stabil");
   return {
     id: i.id,
     name: i.name,
     unit: i.unit,
     pricePerUnit: i.lastUnitPrice,
-    trend: i.trend,
+    trend: derivedTrend,
   };
 }
 
@@ -469,17 +858,22 @@ export function mapIngredientToStock(i: BackendIngredient): StockItem {
 }
 
 export function mapProductToMenu(p: BackendProduct): MenuItem {
+  const recipeSource = p.recipes ?? p.recipeItems ?? [];
   return {
     id: p.id,
     name: p.name,
-    category: p.category,
+    category: p.categoryName || p.category || "Menu Utama",
     hpp: p.hpp,
     sellPrice: p.sellingPrice,
-    ingredients: p.recipeItems.map((r) => ({
-      item: r.ingredientName,
-      qty: `${r.qtyPerUnit} ${r.unit}`,
-      cost: Math.round(r.qtyPerUnit * r.unitPrice),
-    })),
+    ingredients: recipeSource.map((r) => {
+      const unitPrice = r.lastUnitPrice ?? r.unitPrice ?? 0;
+      const cost = r.lineCost ?? Math.round(r.qtyPerUnit * unitPrice);
+      return {
+        item: r.ingredientName,
+        qty: `${r.qtyPerUnit} ${r.unit}`,
+        cost,
+      };
+    }),
   };
 }
 
@@ -487,20 +881,23 @@ export function mapSupplier(s: BackendSupplier): SupplierItem {
   return {
     id: s.id,
     name: s.name,
-    category: s.category,
-    market: s.market,
+    category: s.notes || s.category || "Pasar Umum",
+    market: s.marketLocation ?? s.market ?? "Pasar Beringharjo",
     phone: s.phone,
   };
 }
 
 export function mapShoppingItem(s: BackendShoppingItem): ShoppingItem {
+  const qty =
+    s.qty ??
+    `${s.qtyAmount ?? 1}${s.unit ? ` ${s.unit}` : ""}`.trim();
   return {
     id: s.id,
     name: s.name,
-    qty: s.qty,
+    qty,
     estimatedCost: s.estimatedCost,
-    supplier: s.supplier,
-    checked: s.checked,
+    supplier: s.supplierName || s.supplier || s.notes || "Pasar Umum",
+    checked: s.isChecked ?? s.checked ?? false,
   };
 }
 
@@ -511,26 +908,50 @@ export function mapSaleRecord(s: BackendSale): SaleRecord {
       menuId: it.productId,
       menuName: it.productName,
       qty: it.qty,
-      sellPrice: it.sellPrice,
-      hpp: it.hpp,
+      sellPrice: it.unitPrice ?? it.sellPrice ?? 0,
+      hpp: it.unitHpp ?? it.hpp ?? 0,
     })),
     totalRevenue: s.totalRevenue,
     totalHpp: s.totalHpp,
     totalProfit: s.totalProfit,
     note: s.note || undefined,
-    source: s.source,
+    source: s.source ?? "pos",
     time: formatRelativeTime(s.createdAt),
     createdAt: s.createdAt,
   };
+}
+
+const VALID_LOG_TYPES = new Set<ActivityLogType>([
+  "kasir",
+  "hpp",
+  "stok",
+  "belanja",
+  "supplier",
+  "sistem",
+]);
+
+function normalizeActivityType(raw?: string): ActivityLogType {
+  const lower = (raw || "sistem").toLowerCase();
+  if (VALID_LOG_TYPES.has(lower as ActivityLogType)) {
+    return lower as ActivityLogType;
+  }
+  if (lower.includes("jual") || lower.includes("order")) return "kasir";
+  if (lower.includes("beli") || lower.includes("nota") || lower.includes("purchase")) {
+    return "belanja";
+  }
+  if (lower.includes("produk") || lower.includes("menu") || lower.includes("margin")) {
+    return "hpp";
+  }
+  return "sistem";
 }
 
 export function mapActivityLog(l: BackendActivityLog): ActivityLogItem {
   return {
     id: l.id,
     title: l.title,
-    detail: l.detail,
+    detail: l.description ?? l.detail ?? "",
     time: formatRelativeTime(l.createdAt),
-    type: l.type,
+    type: l.type ?? normalizeActivityType(l.activityType),
   };
 }
 
@@ -541,7 +962,12 @@ export function mapOrderRecord(o: BackendOrder): OrderRecord {
     rawText: o.rawText,
     totalAmount: o.totalAmount,
     status: o.status,
-    items: o.items,
+    items: o.items.map((it) => ({
+      productId: it.productId,
+      productName: it.productName,
+      qty: it.qty,
+      subtotal: it.subtotal,
+    })),
     time: formatRelativeTime(o.createdAt),
   };
 }
@@ -552,8 +978,56 @@ export function mapPurchaseRecord(p: BackendPurchase): PurchaseRecord {
     sourceType: p.sourceType,
     rawTranscript: p.rawTranscript,
     totalSpent: p.totalSpent,
-    items: p.items,
+    items: p.items.map((it) => ({
+      ingredientId: it.ingredientId,
+      ingredientName: it.ingredientName,
+      unit: it.unit,
+      qty: it.qty,
+      unitPrice: it.unitPrice,
+      previousUnitPrice: it.previousUnitPrice,
+      priceDeltaPct: it.priceDeltaPct,
+    })),
     time: formatRelativeTime(p.createdAt),
+  };
+}
+
+function deriveNotificationSeverity(
+  notifType?: string
+): "info" | "warn" | "critical" | "success" {
+  const t = (notifType || "").toLowerCase();
+  if (t.includes("critical") || t.includes("danger")) return "critical";
+  if (t.includes("low_") || t.includes("warn") || t.includes("price")) return "warn";
+  if (t.includes("sale") || t.includes("order") || t.includes("success")) {
+    return "success";
+  }
+  return "info";
+}
+
+export function mapNotification(n: BackendNotification): NotificationItem {
+  const kind = n.notifType ?? n.kind ?? "system";
+  return {
+    id: n.id,
+    title: n.title,
+    message: n.message,
+    time: formatRelativeTime(n.createdAt),
+    read: n.isRead ?? n.read ?? false,
+    kind,
+    severity: n.severity ?? deriveNotificationSeverity(kind),
+  };
+}
+
+export function mapReminder(r: BackendReminder): ReminderItem {
+  const rawFreq = (r.frequency ?? r.repeat ?? "harian").toLowerCase();
+  const repeat: ReminderItem["repeat"] =
+    rawFreq === "mingguan" || rawFreq === "sekali" ? rawFreq : "harian";
+  return {
+    id: r.id,
+    title: r.title,
+    time: r.scheduleHhmm ?? r.time ?? "06:00",
+    repeat,
+    targetRoute: r.targetRoute ?? reminderTypeToRoute(r.reminderType),
+    active: r.isActive ?? r.active ?? true,
+    lastTriggeredDate: r.lastTriggeredDate ?? undefined,
   };
 }
 

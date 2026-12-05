@@ -4,9 +4,11 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   apiFetch,
+  apiFetchList,
   mapActivityLog,
   type BackendActivityLog,
 } from "@/lib/api";
+import { isDemoMode } from "@/lib/mockBackend";
 import type { ActivityLogItem } from "@/types/pawonai";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
@@ -14,7 +16,7 @@ import { useOptimisticMutation } from "./useOptimisticMutation";
 export function useActivityLogs(enabled: boolean) {
   const logsQuery = useQuery({
     queryKey: PAWON_KEYS.logs,
-    queryFn: () => apiFetch<BackendActivityLog[]>("/activity-logs"),
+    queryFn: () => apiFetchList<BackendActivityLog>("/activity-logs?limit=100"),
     enabled,
   });
 
@@ -33,6 +35,10 @@ export function useActivityLogs(enabled: boolean) {
   >({
     queryKey: PAWON_KEYS.logs,
     mutationFn: async ({ deleted, created }) => {
+      if (!isDemoMode()) {
+        // Live backend manages audit activity logs server-side on domain mutations
+        return;
+      }
       await Promise.all([
         ...deleted.map((d) => apiFetch(`/activity-logs/${d.id}`, { method: "DELETE" })),
         ...created.map((c) =>
@@ -53,7 +59,9 @@ export function useActivityLogs(enabled: boolean) {
       return next.map((l) => ({
         id: l.id,
         title: l.title,
+        description: l.detail,
         detail: l.detail,
+        activityType: l.type,
         type: l.type,
         createdAt: byId.get(l.id)?.createdAt || now,
       }));

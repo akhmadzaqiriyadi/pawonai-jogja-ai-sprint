@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   apiFetch,
   type BackendAuthSession,
@@ -14,8 +14,19 @@ import {
 import { resetDemoDatabase } from "./mockBackend";
 
 describe("PawonAI Demo Mock Backend", () => {
+  const prevMockFlag = process.env.NEXT_PUBLIC_USE_MOCK_API;
+
   beforeEach(() => {
+    process.env.NEXT_PUBLIC_USE_MOCK_API = "true";
     resetDemoDatabase();
+  });
+
+  afterEach(() => {
+    if (prevMockFlag === undefined) {
+      delete process.env.NEXT_PUBLIC_USE_MOCK_API;
+    } else {
+      process.env.NEXT_PUBLIC_USE_MOCK_API = prevMockFlag;
+    }
   });
 
   it("authenticates default demo credentials, rejects bad PIN, and allows PIN updates", async () => {
@@ -31,7 +42,7 @@ describe("PawonAI Demo Mock Backend", () => {
       body: JSON.stringify({ phone: "081227009988", pin: "123456" }),
     });
     expect(session.token).toBe("demo-token-pawonai");
-    expect(session.storeProfile.name).toBe("Dapur Bu Sari");
+    expect(session.storeProfile?.name).toBe("Dapur Bu Sari");
 
     await apiFetch("/auth/me", {
       method: "PATCH",

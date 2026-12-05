@@ -8,6 +8,7 @@ import { AppPageTemplate } from "@/components/templates/AppPageTemplate";
 interface DetailPageTemplateProps {
   title: string;
   notFoundMessage?: string;
+  isLoading?: boolean;
   fallbackHref?: string;
   renderContent: (id: string, handleBack: () => void) => ReactNode | null;
 }
@@ -15,6 +16,7 @@ interface DetailPageTemplateProps {
 function DetailPageContent({
   title,
   notFoundMessage = "Data tidak ditemukan.",
+  isLoading = false,
   fallbackHref = "/",
   renderContent,
 }: DetailPageTemplateProps) {
@@ -37,7 +39,7 @@ function DetailPageContent({
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <SubScreenHeader title={title} onBack={handleBack} />
           <div style={{ fontSize: 13.5, fontWeight: 600, color: "#08182e", padding: "12px 16px" }}>
-            {notFoundMessage}
+            {isLoading ? "Memuat data..." : notFoundMessage}
           </div>
         </div>
       )}

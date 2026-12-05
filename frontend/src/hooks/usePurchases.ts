@@ -4,10 +4,14 @@ import { useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   apiFetch,
+  apiFetchList,
+  dataUrlToBase64,
   mapPurchaseRecord,
+  type BackendAiCommandResponse,
   type BackendIngredient,
   type BackendPurchase,
 } from "@/lib/api";
+import { isDemoMode } from "@/lib/mockBackend";
 import { usePawonUiStore } from "@/store/usePawonUiStore";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
@@ -19,6 +23,16 @@ export interface BackendScanResponse {
     unit: string;
     newUnitPrice: number;
   }[];
+  assistantReply?: string;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Gagal membaca file"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 export function usePurchases(
@@ -30,7 +44,7 @@ export function usePurchases(
 
   const purchasesQuery = useQuery({
     queryKey: PAWON_KEYS.purchases,
-    queryFn: () => apiFetch<BackendPurchase[]>("/purchases"),
+    queryFn: () => apiFetchList<BackendPurchase>("/purchases?limit=100"),
     enabled,
   });
 
@@ -89,7 +103,13 @@ export function usePurchases(
         };
       });
     },
-    invalidateKeys: [PAWON_KEYS.ingredients, PAWON_KEYS.products, PAWON_KEYS.logs],
+    invalidateKeys: [
+      PAWON_KEYS.ingredients,
+      PAWON_KEYS.products,
+      PAWON_KEYS.logs,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+    ],
     errorMessage: "Gagal mengoreksi nota belanja",
   });
 
@@ -97,21 +117,75 @@ export function usePurchases(
     queryKey: PAWON_KEYS.purchases,
     mutationFn: (id) => apiFetch(`/purchases/${id}`, { method: "DELETE" }),
     updater: (old = [], id) => old.filter((p) => p.id !== id),
-    invalidateKeys: [PAWON_KEYS.logs],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
     errorMessage: "Gagal menghapus riwayat pembelian",
   });
 
   const scanPurchaseMutation = useMutation({
-    mutationFn: (formData: FormData) =>
-      apiFetch<BackendScanResponse>("/ai/scan-purchase", {
+    mutationFn: async (formData: FormData): Promise<BackendScanResponse> => {
+      if (isDemoMode()) {
+        return apiFetch<BackendScanResponse>("/ai/scan-purchase", {
+          method: "POST",
+          body: formData,
+        });
+      }
+
+      const fileEntry = formData.get("file");
+      const transcriptEntry = formData.get("transcript");
+      const ocrHint =
+        typeof transcriptEntry === "string" && transcriptEntry.trim()
+          ? transcriptEntry.trim()
+          : "Scan foto nota belanja pasar";
+
+      let imageBase64: string | null = null;
+      let mimeType: string | null = null;
+      if (fileEntry instanceof Blob) {
+        const dataUrl = await blobToDataUrl(fileEntry);
+        const parsed = dataUrlToBase64(dataUrl);
+        if (parsed) {
+          imageBase64 = parsed.base64;
+          mimeType = parsed.mimeType;
+        }
+      }
+
+      const res = await apiFetch<BackendAiCommandResponse>("/ai/scan-receipt", {
         method: "POST",
-        body: formData,
-      }),
+        body: JSON.stringify({
+          imageBase64,
+          mimeType,
+          ocrHint,
+          autoExecute: true,
+        }),
+      });
+
+      const extractedItems = (res.items ?? []).map((it) => {
+        const qty = it.qty && it.qty > 0 ? it.qty : 1;
+        const unitPrice =
+          it.unitPrice && it.unitPrice > 0
+            ? it.unitPrice
+            : it.totalPrice
+              ? Math.round(it.totalPrice / qty)
+              : 0;
+        return {
+          ingredientName: it.name,
+          qty,
+          unit: it.unit || "pcs",
+          newUnitPrice: unitPrice,
+        };
+      });
+
+      return {
+        extractedItems,
+        assistantReply: res.assistantReply,
+      };
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.ingredients, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.products, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.purchases, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.logs, refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.dashboardSummary, refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.aiInsights, refetchType: "active" });
     },
   });
 
@@ -131,7 +205,6 @@ export function usePurchases(
             currentStock: 0,
             lastUnitPrice: item.unitPrice,
             minThreshold: 2,
-            trend: "stabil",
           }),
         });
         finalInputs.push({
@@ -154,6 +227,8 @@ export function usePurchases(
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.products, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.purchases, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.logs, refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.dashboardSummary, refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.aiInsights, refetchType: "active" });
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "Gagal menyimpan belanja ke database");

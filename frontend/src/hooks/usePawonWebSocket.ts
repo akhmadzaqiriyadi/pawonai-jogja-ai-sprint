@@ -9,6 +9,11 @@ import { PAWON_KEYS } from "./queryKeys";
 
 const KEY_MAP: Record<string, readonly unknown[]> = {
   "store-profile": PAWON_KEYS.storeProfile,
+  "demo-clock": PAWON_KEYS.demoClock,
+  "dashboard-summary": PAWON_KEYS.dashboardSummary,
+  "ai-insights": PAWON_KEYS.aiInsights,
+  "ai-proposals": PAWON_KEYS.aiProposals,
+  analytics: ["pawon", "analytics"],
   categories: PAWON_KEYS.categories,
   suppliers: PAWON_KEYS.suppliers,
   ingredients: PAWON_KEYS.ingredients,

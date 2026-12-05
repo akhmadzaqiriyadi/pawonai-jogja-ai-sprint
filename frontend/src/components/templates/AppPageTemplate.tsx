@@ -40,7 +40,7 @@ export function AppPageTemplate({
 }: AppPageTemplateProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { unreadCount, toast, profile } = usePawonai();
+  const { unreadCount, toast, profile, demoClock } = usePawonai();
   const openChat = usePawonUiStore((s) => s.openChat);
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -72,6 +72,9 @@ export function AppPageTemplate({
     <MobileAppShell
       activeTab={activeTab}
       headerTitle={profile.owner}
+      headerGreeting={demoClock?.greeting}
+      headerTimeWib={demoClock?.effectiveTimeWib}
+      headerSimulatedTime={demoClock?.isSimulated}
       hideChrome={hideChrome}
       unreadCount={unreadCount}
       toastMessage={toast}

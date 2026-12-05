@@ -37,7 +37,7 @@ export class MockApiError extends Error {
 }
 
 export function isDemoMode(): boolean {
-  return process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
+  return process.env.NEXT_PUBLIC_USE_MOCK_API === "true";
 }
 
 interface StoredRecipeRef {
@@ -639,8 +639,8 @@ function hydrateSeedSales(db: DemoDatabase): void {
         hpp: p.hpp,
       };
     });
-    const totalRevenue = items.reduce((a, it) => a + it.sellPrice * it.qty, 0);
-    const totalHpp = items.reduce((a, it) => a + it.hpp * it.qty, 0);
+    const totalRevenue = items.reduce((a, it) => a + (it.sellPrice ?? 0) * it.qty, 0);
+    const totalHpp = items.reduce((a, it) => a + (it.hpp ?? 0) * it.qty, 0);
     return {
       id,
       items,
@@ -800,7 +800,7 @@ function computeBackendProduct(
     };
   });
   const hpp = recipeItems.reduce(
-    (acc, r) => acc + Math.round(r.qtyPerUnit * r.unitPrice),
+    (acc, r) => acc + Math.round(r.qtyPerUnit * (r.unitPrice ?? 0)),
     0
   );
   const marginPct =
@@ -855,7 +855,7 @@ function pushNotificationInternal(
     entity: input.entity,
     title: notif.title,
     message: notif.message,
-    severity: notif.severity,
+    severity: input.severity,
     notificationId: notif.id,
     invalidateKeys: ["notifications", ...input.invalidateKeys],
     createdAt: notif.createdAt,
@@ -1707,8 +1707,8 @@ export async function handleMockApiRequest<T>(
       }
     }
 
-    const totalRevenue = lineItems.reduce((a, l) => a + l.sellPrice * l.qty, 0);
-    const totalHpp = lineItems.reduce((a, l) => a + l.hpp * l.qty, 0);
+    const totalRevenue = lineItems.reduce((a, l) => a + (l.sellPrice ?? 0) * l.qty, 0);
+    const totalHpp = lineItems.reduce((a, l) => a + (l.hpp ?? 0) * l.qty, 0);
     const sale: BackendSale = {
       id: nextId(db, "sale"),
       items: lineItems,
@@ -1756,8 +1756,8 @@ export async function handleMockApiRequest<T>(
     });
     target.items = nextItems;
     target.note = (body.note ?? target.note).trim();
-    target.totalRevenue = nextItems.reduce((a, l) => a + l.sellPrice * l.qty, 0);
-    target.totalHpp = nextItems.reduce((a, l) => a + l.hpp * l.qty, 0);
+    target.totalRevenue = nextItems.reduce((a, l) => a + (l.sellPrice ?? 0) * l.qty, 0);
+    target.totalHpp = nextItems.reduce((a, l) => a + (l.hpp ?? 0) * l.qty, 0);
     target.totalProfit = target.totalRevenue - target.totalHpp;
     addActivityLogInternal(
       db,

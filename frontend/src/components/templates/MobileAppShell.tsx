@@ -14,6 +14,9 @@ import type { TabId } from "@/types/pawonai";
 interface MobileAppShellProps {
   activeTab: TabId;
   headerTitle?: string;
+  headerGreeting?: string;
+  headerTimeWib?: string;
+  headerSimulatedTime?: boolean;
   hideChrome?: boolean;
   unreadCount?: number;
   toastMessage?: string | null;
@@ -29,6 +32,9 @@ interface MobileAppShellProps {
 export function MobileAppShell({
   activeTab,
   headerTitle,
+  headerGreeting,
+  headerTimeWib,
+  headerSimulatedTime = false,
   hideChrome = false,
   unreadCount = 0,
   toastMessage = null,
@@ -51,6 +57,9 @@ export function MobileAppShell({
         {!hideChrome && (
           <LiquidHeader
             title={headerTitle}
+            greeting={headerGreeting}
+            timeWib={headerTimeWib}
+            isSimulatedTime={headerSimulatedTime}
             unreadCount={unreadCount}
             onNotifClick={onNotifClick}
             onAddClick={onAddClick}

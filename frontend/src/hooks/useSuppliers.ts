@@ -2,7 +2,12 @@
 
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch, mapSupplier, type BackendSupplier } from "@/lib/api";
+import {
+  apiFetch,
+  apiFetchList,
+  mapSupplier,
+  type BackendSupplier,
+} from "@/lib/api";
 import type { SupplierItem } from "@/types/pawonai";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
@@ -10,7 +15,7 @@ import { useOptimisticMutation } from "./useOptimisticMutation";
 export function useSuppliers(enabled: boolean) {
   const suppliersQuery = useQuery({
     queryKey: PAWON_KEYS.suppliers,
-    queryFn: () => apiFetch<BackendSupplier[]>("/suppliers"),
+    queryFn: () => apiFetchList<BackendSupplier>("/suppliers?limit=100"),
     enabled,
   });
 
@@ -37,9 +42,9 @@ export function useSuppliers(enabled: boolean) {
             method: "POST",
             body: JSON.stringify({
               name: c.name,
-              category: c.category,
-              market: c.market,
+              marketLocation: c.market,
               phone: c.phone,
+              notes: c.category,
             }),
           })
         ),
@@ -48,9 +53,9 @@ export function useSuppliers(enabled: boolean) {
             method: "PATCH",
             body: JSON.stringify({
               name: u.name,
-              category: u.category,
-              market: u.market,
+              marketLocation: u.market,
               phone: u.phone,
+              notes: u.category,
             }),
           })
         ),
@@ -63,6 +68,8 @@ export function useSuppliers(enabled: boolean) {
         const existing = byId.get(s.id);
         return {
           ...s,
+          marketLocation: s.market,
+          notes: s.category,
           createdAt: existing?.createdAt || now,
           updatedAt: now,
         };
