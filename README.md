@@ -50,3 +50,4 @@ make check
 - Baca **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** untuk memahami gambaran besar sistem.
 - Baca **[docs/DEVELOPMENT_GUIDE.md](./docs/DEVELOPMENT_GUIDE.md)** untuk panduan kerja harian tim FE & BE.
 - Baca **[docs/API_CONTRACTS.md](./docs/API_CONTRACTS.md)** untuk kontrak request/response API.
+- Baca **[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)** untuk setup CI/CD & auto-deploy ke VPS.

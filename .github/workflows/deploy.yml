@@ -1,0 +1,29 @@
+name: Deploy to VPS
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy on Self-Hosted VPS
+    runs-on: self-hosted
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    steps:
+      - name: Sync & Rebuild Containers on VPS
+        run: |
+          set -euo pipefail
+          APP_DIR="${VPS_APP_DIR:-$HOME/pawonai-jogja-ai-sprint}"
+          if [ ! -d "$APP_DIR/.git" ]; then
+            git clone https://github.com/akhmadzaqiriyadi/pawonai-jogja-ai-sprint.git "$APP_DIR"
+          fi
+          cd "$APP_DIR"
+          git fetch origin main
+          git reset --hard origin/main
+          docker compose up -d --build --remove-orphans
+          docker image prune -f
