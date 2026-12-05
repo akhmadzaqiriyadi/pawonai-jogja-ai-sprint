@@ -733,8 +733,10 @@ pub fn spawn_web_push_dispatch(
             return;
         };
         if subs.is_empty() {
+            tracing::debug!("Web Push skipped: no subscribers");
             return;
         }
+        tracing::info!(subscriber_count = subs.len(), title = %title, "Dispatching Web Push");
         let Ok(vapid) = get_or_init_vapid_keys(&db).await else {
             return;
         };
@@ -762,7 +764,7 @@ pub fn spawn_web_push_dispatch(
                 continue;
             };
 
-            let res = http
+            match http
                 .post(&endpoint)
                 .header(
                     "Authorization",
@@ -771,17 +773,31 @@ pub fn spawn_web_push_dispatch(
                 .header("Content-Encoding", "aes128gcm")
                 .header("Content-Type", "application/octet-stream")
                 .header("TTL", "86400")
+                .header("Urgency", "high")
                 .body(encrypted)
                 .send()
-                .await;
-
-            if let Ok(resp) = res
-                && matches!(resp.status().as_u16(), 404 | 410)
+                .await
             {
-                let _ = sqlx::query("DELETE FROM pawon_push_subscriptions WHERE endpoint = $1")
-                    .bind(&endpoint)
-                    .execute(&db)
-                    .await;
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_success() {
+                        tracing::info!(%status, "Web Push dispatched");
+                    } else {
+                        let body = resp.text().await.unwrap_or_default();
+                        tracing::warn!(%status, body = %body, "Web Push rejected by push service");
+                        if matches!(status.as_u16(), 404 | 410) {
+                            let _ = sqlx::query(
+                                "DELETE FROM pawon_push_subscriptions WHERE endpoint = $1",
+                            )
+                            .bind(&endpoint)
+                            .execute(&db)
+                            .await;
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Web Push HTTP request failed");
+                }
             }
         }
     });

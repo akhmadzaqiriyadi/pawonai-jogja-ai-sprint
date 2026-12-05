@@ -189,8 +189,8 @@ export function useReminders(enabled: boolean) {
         await apiFetch(`/reminders/${id}/trigger`, { method: "POST" });
         void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.notifications, refetchType: "active" });
         void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.reminders, refetchType: "active" });
-      } catch {
-        // handled by toast / WS fallback
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Gagal memicu pengingat");
       }
     },
     [queryClient]
