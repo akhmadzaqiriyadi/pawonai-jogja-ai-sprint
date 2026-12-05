@@ -15,10 +15,12 @@ use crate::{
     error::{AppError, ErrorResponse},
     models::{
         ai_realtime::{
-            AiCommandResponse, AiInsightsDto, AiInsightsResponse, AiProposalActionResponse,
-            AiProposalDto, AiProposalListResponse, CopilotPayload, ProposalListQuery,
-            RealtimeEvent, ScanReceiptPayload, VoiceCommandPayload,
+            AiCommandResponse, AiFeedbackDto, AiFeedbackPayload, AiFeedbackResponse, AiInsightsDto,
+            AiInsightsResponse, AiProposalActionResponse, AiProposalDto, AiProposalListResponse,
+            CopilotPayload, ProposalListQuery, RealtimeEvent, ScanReceiptPayload,
+            VoiceCommandPayload,
         },
+        analytics::{PosSuggestPayload, PosSuggestResponse, PosSuggestionItem},
         calc_total_pages, clamp_pagination,
     },
     routes::{
@@ -492,10 +494,12 @@ pub async fn ai_voice_command(
     let catalog = load_grounded_catalog(pool).await?;
     let decision = analyze_with_gemini_or_fallback(
         &state.http,
+        Some(pool),
         state.config.gemini_api_key.as_deref(),
         &state.config.gemini_model,
         prompt,
         inline_media,
+        &[],
         &catalog,
     )
     .await;
@@ -554,10 +558,12 @@ pub async fn ai_scan_receipt(
     let catalog = load_grounded_catalog(pool).await?;
     let mut decision = analyze_with_gemini_or_fallback(
         &state.http,
+        Some(pool),
         state.config.gemini_api_key.as_deref(),
         &state.config.gemini_model,
         prompt,
         inline_media,
+        &[],
         &catalog,
     )
     .await;
@@ -605,10 +611,12 @@ pub async fn ai_copilot(
     let catalog = load_grounded_catalog(pool).await?;
     let decision = analyze_with_gemini_or_fallback(
         &state.http,
+        Some(pool),
         state.config.gemini_api_key.as_deref(),
         &state.config.gemini_model,
         &msg,
         None,
+        &payload.history,
         &catalog,
     )
     .await;
@@ -918,5 +926,346 @@ pub async fn ai_insights(
             estimated_restock_cost,
             recommendation,
         },
+    }))
+}
+
+/// Smart POS cart upsell suggestions grounded in Menu Engineering margin, co-occurrence, and customer note.
+#[utoipa::path(
+    post,
+    path = "/api/v1/pawon/ai/pos-suggest",
+    tag = "AI",
+    request_body = PosSuggestPayload,
+    responses(
+        (status = 200, description = "POS smart upsell suggestions", body = PosSuggestResponse)
+    )
+)]
+pub async fn ai_pos_suggest(
+    State(state): State<AppState>,
+    Json(payload): Json<PosSuggestPayload>,
+) -> Result<Json<PosSuggestResponse>, AppError> {
+    let pool = require_db(&state)?;
+    let limit = payload.limit.unwrap_or(3).clamp(1, 5) as usize;
+
+    // 1. Load all active products with HPP, category, and total sales volume
+    let prod_rows = sqlx::query(
+        r#"
+        WITH prod_hpp AS (
+            SELECT p.id,
+                   p.name,
+                   p.selling_price,
+                   p.category_id,
+                   c.name AS category_name,
+                   COALESCE(ROUND(SUM(r.qty_per_unit * i.last_unit_price)), 0)::BIGINT AS hpp
+            FROM products p
+            LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL
+            LEFT JOIN product_recipes r ON r.product_id = p.id
+            LEFT JOIN ingredients i ON i.id = r.ingredient_id AND i.deleted_at IS NULL
+            WHERE p.deleted_at IS NULL
+            GROUP BY p.id, p.name, p.selling_price, p.category_id, c.name
+        ),
+        prod_vol AS (
+            SELECT si.product_id,
+                   COALESCE(SUM(si.qty), 0)::DOUBLE PRECISION AS total_sold
+            FROM sale_items si
+            INNER JOIN sales s ON s.id = si.sale_id AND s.deleted_at IS NULL
+            GROUP BY si.product_id
+        )
+        SELECT ph.id,
+               ph.name,
+               ph.selling_price,
+               ph.category_name,
+               ph.hpp,
+               COALESCE(pv.total_sold, 0)::DOUBLE PRECISION AS total_sold
+        FROM prod_hpp ph
+        LEFT JOIN prod_vol pv ON pv.product_id = ph.id
+        ORDER BY ph.name ASC
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    struct CandidateProd {
+        id: Uuid,
+        name: String,
+        selling_price: i64,
+        category_name: Option<String>,
+        hpp: i64,
+        margin_pct: f64,
+        total_sold: f64,
+    }
+
+    let all_products: Vec<CandidateProd> = prod_rows
+        .into_iter()
+        .map(|r| {
+            let selling_price: i64 = r.get("selling_price");
+            let hpp: i64 = r.get("hpp");
+            let margin_pct = if selling_price > 0 {
+                (((selling_price - hpp) as f64 / selling_price as f64) * 10000.0).round() / 100.0
+            } else {
+                0.0
+            };
+            CandidateProd {
+                id: r.get("id"),
+                name: r.get("name"),
+                selling_price,
+                category_name: r.get("category_name"),
+                hpp,
+                margin_pct,
+                total_sold: r.get("total_sold"),
+            }
+        })
+        .collect();
+
+    // 2. Resolve cart product IDs & categories currently in cart
+    let mut cart_ids: Vec<Uuid> = Vec::new();
+    let mut cart_categories: Vec<String> = Vec::new();
+
+    for item in &payload.cart_items {
+        if let Some(pid) = item.product_id {
+            if !cart_ids.contains(&pid) {
+                cart_ids.push(pid);
+            }
+            if let Some(prod) = all_products.iter().find(|p| p.id == pid)
+                && let Some(cat) = &prod.category_name
+            {
+                cart_categories.push(cat.to_lowercase());
+            }
+        } else if let Some(name) = &item.product_name {
+            let needle = name.trim().to_lowercase();
+            if !needle.is_empty()
+                && let Some(prod) = all_products
+                    .iter()
+                    .find(|p| p.name.to_lowercase().contains(&needle))
+            {
+                if !cart_ids.contains(&prod.id) {
+                    cart_ids.push(prod.id);
+                }
+                if let Some(cat) = &prod.category_name {
+                    cart_categories.push(cat.to_lowercase());
+                }
+            }
+        }
+    }
+
+    // 3. Historical co-occurrence count in past sales
+    let mut co_map: std::collections::HashMap<Uuid, i64> = std::collections::HashMap::new();
+    if !cart_ids.is_empty() {
+        let co_rows = sqlx::query(
+            r#"
+            SELECT si2.product_id, COUNT(DISTINCT si2.sale_id)::BIGINT AS co_count
+            FROM sale_items si1
+            INNER JOIN sale_items si2 ON si2.sale_id = si1.sale_id
+            INNER JOIN sales s ON s.id = si1.sale_id AND s.deleted_at IS NULL
+            WHERE si1.product_id = ANY($1)
+              AND si2.product_id <> ALL($1)
+            GROUP BY si2.product_id
+            "#,
+        )
+        .bind(&cart_ids)
+        .fetch_all(pool)
+        .await?;
+
+        for r in co_rows {
+            let pid: Uuid = r.get("product_id");
+            let cnt: i64 = r.get("co_count");
+            co_map.insert(pid, cnt);
+        }
+    }
+
+    let note_lower = payload
+        .customer_note
+        .as_deref()
+        .unwrap_or("")
+        .to_lowercase();
+
+    // 4. Score candidates outside the cart
+    let mut scored: Vec<(f64, i64, &CandidateProd, String, String, String)> = all_products
+        .iter()
+        .filter(|p| !cart_ids.contains(&p.id))
+        .map(|p| {
+            let co_count = *co_map.get(&p.id).unwrap_or(&0);
+            let is_complementary = p
+                .category_name
+                .as_ref()
+                .map(|c| !cart_categories.is_empty() && !cart_categories.contains(&c.to_lowercase()))
+                .unwrap_or(false);
+            let note_match = !note_lower.is_empty()
+                && (p.name.to_lowercase().contains(&note_lower)
+                    || p.category_name
+                        .as_ref()
+                        .map(|c| note_lower.contains(&c.to_lowercase()))
+                        .unwrap_or(false)
+                    || (note_lower.contains("oleh") && p.margin_pct >= 35.0));
+
+            let score = (co_count as f64 * 25.0)
+                + (p.margin_pct * 0.8)
+                + (p.total_sold * 1.5)
+                + if is_complementary { 15.0 } else { 0.0 }
+                + if note_match { 20.0 } else { 0.0 };
+
+            let (bundle_tag, reason) = if co_count > 0 {
+                (
+                    "SERING DIBELI BARENG".to_string(),
+                    format!(
+                        "Sering dibeli bersamaan ({co_count}x transaksi) dengan margin sehat {:.1}%.",
+                        p.margin_pct
+                    ),
+                )
+            } else if is_complementary {
+                (
+                    "PELENGKAP PAKET".to_string(),
+                    format!(
+                        "Kategori pelengkap ({}) dengan margin {:.1}% untuk menaikkan nilai struk.",
+                        p.category_name.as_deref().unwrap_or("Spesial"),
+                        p.margin_pct
+                    ),
+                )
+            } else if p.margin_pct >= 35.0 {
+                (
+                    "MARGIN TINGGI".to_string(),
+                    format!(
+                        "Produk unggulan dengan margin {:.1}% (profit Rp{}/unit).",
+                        p.margin_pct,
+                        p.selling_price - p.hpp
+                    ),
+                )
+            } else {
+                (
+                    "FAVORIT PELANGGAN".to_string(),
+                    format!(
+                        "Sudah terjual {:.0} unit dengan harga terjangkau Rp{}.",
+                        p.total_sold, p.selling_price
+                    ),
+                )
+            };
+
+            let pitch_script = format!(
+                "\"Monggo sekalian {}, cuma tambah Rp{}, pas buat pelengkap oleh-oleh!\"",
+                p.name, p.selling_price
+            );
+
+            (score, co_count, p, bundle_tag, reason, pitch_script)
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let suggestions: Vec<PosSuggestionItem> = scored
+        .into_iter()
+        .take(limit)
+        .map(|(score, co_count, p, bundle_tag, reason, pitch_script)| {
+            let confidence = ((0.65 + (score / 150.0).min(0.33)) * 100.0).round() / 100.0;
+            PosSuggestionItem {
+                product_id: p.id,
+                product_name: p.name.clone(),
+                category_name: p.category_name.clone(),
+                selling_price: p.selling_price,
+                hpp: p.hpp,
+                margin_pct: p.margin_pct,
+                co_occurrence_count: co_count,
+                bundle_tag,
+                reason,
+                pitch_script,
+                confidence,
+            }
+        })
+        .collect();
+
+    let strategy_summary = if suggestions.is_empty() {
+        "Semua produk aktif sudah ada di keranjang kasir.".to_string()
+    } else if cart_ids.is_empty() {
+        format!(
+            "Rekomendasi {} produk margin tinggi & favorit untuk ditawarkan ke pelanggan.",
+            suggestions.len()
+        )
+    } else {
+        format!(
+            "Ditemukan {} rekomendasi upsell berbasis riwayat keranjang & Menu Engineering.",
+            suggestions.len()
+        )
+    };
+
+    Ok(Json(PosSuggestResponse {
+        success: true,
+        parser_mode: "menu_engineering_cooccurrence".to_string(),
+        strategy_summary,
+        suggestions,
+    }))
+}
+
+/// Record thumbs-up / thumbs-down feedback and user correction note for AI replies.
+#[utoipa::path(
+    post,
+    path = "/api/v1/pawon/ai/feedback",
+    tag = "AI",
+    request_body = AiFeedbackPayload,
+    responses(
+        (status = 200, description = "AI feedback saved", body = AiFeedbackResponse),
+        (status = 400, description = "Invalid rating or empty fields", body = ErrorResponse)
+    )
+)]
+pub async fn submit_ai_feedback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<AiFeedbackPayload>,
+) -> Result<Json<AiFeedbackResponse>, AppError> {
+    let pool = require_db(&state)?;
+    let _ = authenticate_user(pool, &headers).await?;
+
+    let rating = payload.rating.trim().to_lowercase();
+    if rating != "up" && rating != "down" {
+        return Err(AppError::BadRequest(
+            "rating harus bernilai 'up' atau 'down'".to_string(),
+        ));
+    }
+
+    let user_message = payload.user_message.trim().to_string();
+    let ai_reply = payload.ai_reply.trim().to_string();
+    if user_message.is_empty() || ai_reply.is_empty() {
+        return Err(AppError::BadRequest(
+            "userMessage dan aiReply wajib diisi".to_string(),
+        ));
+    }
+
+    let correction_note = payload
+        .correction_note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let row = sqlx::query(
+        r#"
+        INSERT INTO ai_feedback (proposal_id, user_message, ai_reply, rating, correction_note)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING id, proposal_id, user_message, ai_reply, rating, correction_note, created_at
+        "#,
+    )
+    .bind(payload.proposal_id)
+    .bind(&user_message)
+    .bind(&ai_reply)
+    .bind(&rating)
+    .bind(&correction_note)
+    .fetch_one(pool)
+    .await?;
+
+    let data = AiFeedbackDto {
+        id: row.get("id"),
+        proposal_id: row.get("proposal_id"),
+        user_message: row.get("user_message"),
+        ai_reply: row.get("ai_reply"),
+        rating: row.get("rating"),
+        correction_note: row.get("correction_note"),
+        created_at: row.get("created_at"),
+    };
+
+    Ok(Json(AiFeedbackResponse {
+        success: true,
+        message: if rating == "up" {
+            "Terima kasih! Masukan positif tercatat untuk PawonAI.".to_string()
+        } else {
+            "Koreksi dicatat untuk penyempurnaan Knowledge Base PawonAI.".to_string()
+        },
+        data,
     }))
 }

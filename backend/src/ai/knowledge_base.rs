@@ -1,34 +1,89 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+fn deserialize_i64_lenient<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let v = Value::deserialize(deserializer)?;
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(i)
+            } else if let Some(f) = n.as_f64() {
+                Ok(f.round() as i64)
+            } else {
+                Ok(0)
+            }
+        }
+        Value::Null => Ok(0),
+        _ => Err(serde::de::Error::custom("expected number or null")),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedAiItem {
+    #[serde(default)]
     pub matched_id: Option<Uuid>,
     pub name: String,
+    #[serde(default)]
     pub qty: f64,
+    #[serde(default)]
     pub unit: String,
+    #[serde(default, deserialize_with = "deserialize_i64_lenient")]
     pub unit_price: i64,
+    #[serde(default, deserialize_with = "deserialize_i64_lenient")]
     pub total_price: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RagCitation {
+    pub id: Uuid,
+    pub title: String,
+    pub category: String,
+    pub source_ref: String,
+    pub snippet: String,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatTurn {
+    pub role: String,
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuredAiDecision {
     pub intent: String,
+    #[serde(default)]
     pub parser_mode: String,
+    #[serde(default)]
     pub confidence: f64,
+    #[serde(default)]
     pub normalized_transcript: String,
+    #[serde(default)]
     pub summary: String,
+    #[serde(default)]
     pub assistant_reply: String,
+    #[serde(default)]
     pub requires_confirmation: bool,
+    #[serde(default)]
     pub items: Vec<ParsedAiItem>,
+    #[serde(default)]
     pub customer_name: Option<String>,
+    #[serde(default)]
     pub reminder_time_hhmm: Option<String>,
+    #[serde(default)]
     pub reminder_frequency: Option<String>,
+    #[serde(default)]
+    pub citations: Vec<RagCitation>,
 }
 
 #[derive(Debug, Clone)]
@@ -173,7 +228,10 @@ ATURAN KNOWLEDGE BASE:
    - liter -> konversi ke ml (x1000) bila bahan master memakai satuan ml
 3. Sinonim bahan pasar: endog=Telur Ayam, glepung=Tepung Terigu, gulo=Gula Pasir, lengo=Minyak Goreng, kacang ijo=Kacang Hijau, keju=Keju Cheddar, dus/kotak=Dus Bakpia.
 4. Selalu petakan item ke UUID master yang ada di katalog berikut.
-5. Kembalikan HANYA JSON valid dengan field:
+5. GUARDRAIL DOMAIN & KLARIFIKASI:
+   - Jika pertanyaan di luar domain dapur/UMKM/HPP/stok/kasir/menu/pengingat (misal politik, coding, hiburan), set intent "out_of_scope", requiresConfirmation false, dan arahkan kembali ke fitur PawonAI secara sopan.
+   - Jika perintah mutasi (tuku/payu/pesen) ambigu atau confidence < 0.70, set intent "clarification_needed", requiresConfirmation false, dan ajukan 1 pertanyaan klarifikasi singkat.
+6. Kembalikan HANYA JSON valid dengan field:
    intent, confidence (0.0-1.0), normalizedTranscript, summary, assistantReply, items ([{{matchedId, name, qty, unit, unitPrice, totalPrice}}]), customerName (nullable), reminderTimeHhmm (nullable), reminderFrequency (nullable).
 
 KATALOG BAHAN: {ings}
@@ -341,6 +399,7 @@ pub fn parse_javanese_or_indo_fallback(
             customer_name: None,
             reminder_time_hhmm: hhmm,
             reminder_frequency: Some(freq.to_string()),
+            citations: Vec::new(),
         };
     }
 
@@ -372,6 +431,7 @@ pub fn parse_javanese_or_indo_fallback(
             customer_name: None,
             reminder_time_hhmm: None,
             reminder_frequency: None,
+            citations: Vec::new(),
         };
     }
 
@@ -409,6 +469,7 @@ pub fn parse_javanese_or_indo_fallback(
                 customer_name: None,
                 reminder_time_hhmm: None,
                 reminder_frequency: None,
+                citations: Vec::new(),
             };
         }
     }
@@ -440,6 +501,7 @@ pub fn parse_javanese_or_indo_fallback(
                 customer_name: Some("Pelanggan WA".to_string()),
                 reminder_time_hhmm: None,
                 reminder_frequency: None,
+                citations: Vec::new(),
             };
         }
     }
@@ -484,6 +546,7 @@ pub fn parse_javanese_or_indo_fallback(
                 customer_name: None,
                 reminder_time_hhmm: None,
                 reminder_frequency: None,
+                citations: Vec::new(),
             };
         }
     }
@@ -500,68 +563,386 @@ pub fn parse_javanese_or_indo_fallback(
         customer_name: None,
         reminder_time_hhmm: None,
         reminder_frequency: None,
+        citations: Vec::new(),
     }
 }
 
-/// Calls Gemini 2.5 Flash structured JSON endpoint; falls back gracefully if key is absent or request fails.
+/// Retrieve top-K culinary HPP, Food Cost Ratio, Menu Engineering, or Bakpia recipe chunks from PostgreSQL.
+pub async fn retrieve_knowledge_chunks(
+    pool: &PgPool,
+    query: &str,
+    top_k: usize,
+) -> Result<Vec<RagCitation>, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, title, category, source_ref, keywords, content
+        FROM knowledge_chunks
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let q_lower = query.to_lowercase();
+    let q_tokens: Vec<String> = q_lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() >= 2)
+        .map(ToString::to_string)
+        .collect();
+
+    let mut scored: Vec<(f64, RagCitation)> = rows
+        .into_iter()
+        .filter_map(|r| {
+            let id: Uuid = r.get("id");
+            let title: String = r.get("title");
+            let category: String = r.get("category");
+            let source_ref: String = r.get("source_ref");
+            let keywords: Vec<String> = r.get("keywords");
+            let content: String = r.get("content");
+
+            let title_l = title.to_lowercase();
+            let content_l = content.to_lowercase();
+
+            let mut score: f64 = 0.0;
+            for kw in &keywords {
+                let kw_l = kw.to_lowercase();
+                if q_lower.contains(&kw_l) {
+                    score += 3.0;
+                }
+            }
+            for tok in &q_tokens {
+                if title_l.contains(tok) {
+                    score += 2.0;
+                }
+                if content_l.contains(tok) {
+                    score += 1.0;
+                }
+            }
+
+            if score <= 0.0 {
+                return None;
+            }
+
+            let snippet = if content.chars().count() > 220 {
+                let s: String = content.chars().take(217).collect();
+                format!("{s}...")
+            } else {
+                content
+            };
+
+            Some((
+                score,
+                RagCitation {
+                    id,
+                    title,
+                    category,
+                    source_ref,
+                    snippet,
+                    score: (score * 100.0).round() / 100.0,
+                },
+            ))
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(scored.into_iter().take(top_k).map(|(_, c)| c).collect())
+}
+
+fn is_out_of_scope_query(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let domain_keywords = [
+        "bakpia",
+        "keju",
+        "kacang",
+        "cokelat",
+        "kumbu",
+        "wedang",
+        "stok",
+        "bahan",
+        "hpp",
+        "margin",
+        "food cost",
+        "menu",
+        "kasir",
+        "pos",
+        "jual",
+        "payu",
+        "laku",
+        "tuku",
+        "beli",
+        "kulakan",
+        "blonjo",
+        "pesen",
+        "order",
+        "elingke",
+        "ingatkan",
+        "jadwal",
+        "resep",
+        "warung",
+        "toko",
+        "omzet",
+        "profit",
+        "untung",
+        "rugi",
+        "tepung",
+        "gula",
+        "mentega",
+        "telur",
+        "minyak",
+        "kemasan",
+        "dus",
+        "star",
+        "plowhorse",
+        "puzzle",
+        "dog",
+        "upsell",
+        "bundling",
+        "harga",
+        "modal",
+        "supplier",
+        "nota",
+    ];
+    if domain_keywords.iter().any(|k| lower.contains(k)) {
+        return false;
+    }
+
+    let off_topic_keywords = [
+        "presiden",
+        "politik",
+        "pemilu",
+        "partai",
+        "saham",
+        "crypto",
+        "bitcoin",
+        "coding",
+        "python",
+        "rust",
+        "javascript",
+        "html",
+        "cuaca",
+        "sepak bola",
+        "bola",
+        "film",
+        "pacar",
+        "jodoh",
+        "zodiak",
+        "artis",
+        "gosip",
+    ];
+    off_topic_keywords.iter().any(|k| lower.contains(k))
+}
+
+fn build_clarification_decision(raw_text: &str, message: &str) -> StructuredAiDecision {
+    StructuredAiDecision {
+        intent: "clarification_needed".to_string(),
+        parser_mode: "guardrail".to_string(),
+        confidence: 0.55,
+        normalized_transcript: raw_text.trim().to_string(),
+        summary: "Butuh klarifikasi sebelum eksekusi".to_string(),
+        assistant_reply: message.to_string(),
+        requires_confirmation: false,
+        items: Vec::new(),
+        customer_name: None,
+        reminder_time_hhmm: None,
+        reminder_frequency: None,
+        citations: Vec::new(),
+    }
+}
+
+/// Calls Gemini 2.5 Flash structured JSON endpoint with RAG citations, guardrails, and multi-turn history;
+/// falls back gracefully if key is absent or request fails.
+#[allow(clippy::too_many_arguments)]
 pub async fn analyze_with_gemini_or_fallback(
     http: &reqwest::Client,
+    pool: Option<&PgPool>,
     api_key: Option<&str>,
     model: &str,
     prompt_text: &str,
     inline_media: Option<(&str, &str)>,
+    history: &[ChatTurn],
     catalog: &GroundedCatalog,
 ) -> StructuredAiDecision {
-    let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) else {
-        return parse_javanese_or_indo_fallback(prompt_text, catalog);
-    };
-
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-    );
-
-    let mut parts = vec![json!({ "text": prompt_text })];
-    if let Some((mime_type, b64_data)) = inline_media {
-        parts.push(json!({
-            "inline_data": {
-                "mime_type": mime_type,
-                "data": b64_data
-            }
-        }));
+    // 1. Out-of-Scope Guardrail
+    if is_out_of_scope_query(prompt_text) {
+        return StructuredAiDecision {
+            intent: "out_of_scope".to_string(),
+            parser_mode: "guardrail".to_string(),
+            confidence: 0.95,
+            normalized_transcript: prompt_text.trim().to_string(),
+            summary: "Pertanyaan di luar domain PawonAI".to_string(),
+            assistant_reply: "Maaf, saya khusus membantu operasional PawonAI (kulakan bahan, cek stok, HPP & Food Cost Ratio, Menu Engineering, pesanan, kasir POS, dan pengingat dapur). Ada yang bisa dibantu seputar warung hari ini?".to_string(),
+            requires_confirmation: false,
+            items: Vec::new(),
+            customer_name: None,
+            reminder_time_hhmm: None,
+            reminder_frequency: None,
+            citations: Vec::new(),
+        };
     }
 
-    let body = json!({
-        "system_instruction": {
-            "parts": [{ "text": build_system_instruction(catalog) }]
-        },
-        "contents": [{ "parts": parts }],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json"
-        }
-    });
-
-    let Ok(resp) = http.post(&url).json(&body).send().await else {
-        return parse_javanese_or_indo_fallback(prompt_text, catalog);
-    };
-    if !resp.status().is_success() {
-        return parse_javanese_or_indo_fallback(prompt_text, catalog);
-    }
-    let Ok(json_val) = resp.json::<Value>().await else {
-        return parse_javanese_or_indo_fallback(prompt_text, catalog);
-    };
-    let Some(raw_text) = json_val["candidates"][0]["content"]["parts"][0]["text"].as_str() else {
-        return parse_javanese_or_indo_fallback(prompt_text, catalog);
+    // 2. Retrieve RAG citations from knowledge_chunks (if DB pool is provided)
+    let citations = if let Some(p) = pool {
+        retrieve_knowledge_chunks(p, prompt_text, 3)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
     };
 
-    if let Ok(mut parsed) = serde_json::from_str::<StructuredAiDecision>(raw_text) {
-        parsed.parser_mode = "gemini".to_string();
-        parsed.requires_confirmation = matches!(
-            parsed.intent.as_str(),
-            "purchase" | "sale" | "order" | "reminder"
+    // 3. Merge recent user history context for follow-up corrections ("Bukan keju, maksudku kacang hijau 3 box")
+    let lower_prompt = prompt_text.to_lowercase();
+    let effective_prompt = if (lower_prompt.contains("bukan ")
+        || lower_prompt.contains("maksudku")
+        || lower_prompt.contains("ganti "))
+        && let Some(prev_user) = history.iter().rev().find(|t| t.role == "user")
+    {
+        format!("{} {}", prev_user.content, prompt_text)
+    } else {
+        prompt_text.to_string()
+    };
+
+    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+        let url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
         );
-        return parsed;
+
+        let mut rag_block = String::new();
+        if !citations.is_empty() {
+            rag_block.push_str("\n\nREFERENSI LITERATUR (RAG KNOWLEDGE BASE):\n");
+            for c in &citations {
+                rag_block.push_str(&format!(
+                    "- [{}] {}: {}\n",
+                    c.source_ref, c.title, c.snippet
+                ));
+            }
+        }
+
+        let mut history_block = String::new();
+        if !history.is_empty() {
+            history_block.push_str("\nRIWAYAT CHAT SEBELUMNYA:\n");
+            for turn in history.iter().rev().take(6).rev() {
+                history_block.push_str(&format!("{}: {}\n", turn.role, turn.content));
+            }
+        }
+
+        let combined_prompt = format!("{history_block}\nPESAN TERBARU: {prompt_text}");
+        let mut parts = vec![json!({ "text": combined_prompt })];
+        if let Some((mime_type, b64_data)) = inline_media {
+            parts.push(json!({
+                "inline_data": {
+                    "mime_type": mime_type,
+                    "data": b64_data
+                }
+            }));
+        }
+
+        let sys_prompt = format!("{}{}", build_system_instruction(catalog), rag_block);
+        let body = json!({
+            "system_instruction": {
+                "parts": [{ "text": sys_prompt }]
+            },
+            "contents": [{ "parts": parts }],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json"
+            }
+        });
+
+        match http.post(&url).json(&body).send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    if let Ok(json_val) = resp.json::<Value>().await {
+                        if let Some(raw_text) =
+                            json_val["candidates"][0]["content"]["parts"][0]["text"].as_str()
+                        {
+                            // Strip optional markdown code fences if Gemini wraps JSON
+                            let cleaned = raw_text
+                                .trim()
+                                .trim_start_matches("```json")
+                                .trim_start_matches("```")
+                                .trim_end_matches("```")
+                                .trim();
+                            match serde_json::from_str::<StructuredAiDecision>(cleaned) {
+                                Ok(mut parsed) => {
+                                    parsed.parser_mode = "gemini".to_string();
+                                    parsed.citations = citations;
+                                    if parsed.confidence < 0.70
+                                        && matches!(
+                                            parsed.intent.as_str(),
+                                            "purchase" | "sale" | "order" | "reminder"
+                                        )
+                                    {
+                                        let mut clar = build_clarification_decision(
+                                            prompt_text,
+                                            &parsed.assistant_reply,
+                                        );
+                                        clar.citations = parsed.citations;
+                                        return clar;
+                                    }
+                                    parsed.requires_confirmation = matches!(
+                                        parsed.intent.as_str(),
+                                        "purchase" | "sale" | "order" | "reminder"
+                                    );
+                                    return parsed;
+                                }
+                                Err(e) => {
+                                    tracing::warn!(error = %e, raw = %cleaned, "Gemini JSON parse failed");
+                                }
+                            }
+                        } else {
+                            tracing::warn!(body = %json_val, "Gemini response missing text part");
+                        }
+                    }
+                } else {
+                    let err_body = resp.text().await.unwrap_or_default();
+                    tracing::warn!(%status, body = %err_body, "Gemini API returned non-success status");
+                }
+            }
+            Err(e) => {
+                use std::error::Error as _;
+                tracing::warn!(
+                    is_connect = e.is_connect(),
+                    is_timeout = e.is_timeout(),
+                    source = ?e.source(),
+                    "Gemini HTTP request failed for model {model}"
+                );
+            }
+        }
     }
 
-    parse_javanese_or_indo_fallback(prompt_text, catalog)
+    let mut fallback = parse_javanese_or_indo_fallback(&effective_prompt, catalog);
+
+    // 4. Clarification loop if actionable mutation has low confidence or missing items
+    let looks_like_action = [
+        "catat", "pesanan", "pesen", "order", "tuku", "beli", "kulakan", "blonjo", "payu", "laku",
+        "jual",
+    ]
+    .iter()
+    .any(|kw| lower_prompt.contains(kw));
+    if fallback.confidence < 0.70
+        && (matches!(fallback.intent.as_str(), "purchase" | "sale" | "order")
+            || (fallback.intent == "unknown" && looks_like_action))
+        && fallback.items.is_empty()
+    {
+        let mut clar = build_clarification_decision(
+            prompt_text,
+            "Perintah masih kurang spesifik (nama bahan/produk & jumlah belum jelas). Contoh: 'payu bakpia kacang hijau 3 box' atau 'tuku keju 500 gr 55 ewu'.",
+        );
+        clar.citations = citations;
+        return clar;
+    }
+
+    // 5. If fallback didn't match a transactional intent but RAG literature matched, answer as RAG advisor!
+    if fallback.intent == "unknown" && !citations.is_empty() {
+        fallback.intent = "knowledge_advice".to_string();
+        fallback.confidence = 0.88;
+        fallback.summary = format!("Jawaban berbasis literatur: {}", citations[0].title);
+        fallback.assistant_reply = format!(
+            "{} (Sumber: {}).",
+            citations[0].snippet, citations[0].source_ref
+        );
+    }
+
+    fallback.citations = citations;
+    fallback
 }

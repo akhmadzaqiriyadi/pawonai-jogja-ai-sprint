@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod analytics;
 pub mod auth;
 pub mod health;
 pub mod master;
@@ -132,6 +133,9 @@ pub fn router() -> Router<AppState> {
         .route("/ai/scan-receipt", post(ai::ai_scan_receipt))
         .route("/ai/copilot", post(ai::ai_copilot))
         .route("/ai/insights", get(ai::ai_insights))
+        .route("/ai/pos-suggest", post(ai::ai_pos_suggest))
+        .route("/ai/feedback", post(ai::submit_ai_feedback))
+        .route("/analytics/report", get(analytics::analytics_report))
         .route("/ai/proposals", get(ai::list_ai_proposals))
         .route("/ai/proposals/{id}/accept", post(ai::accept_ai_proposal))
         .route("/ai/proposals/{id}/reject", post(ai::reject_ai_proposal))
