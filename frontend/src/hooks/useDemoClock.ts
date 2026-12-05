@@ -33,7 +33,12 @@ export function useDemoClock(enabled: boolean) {
       greeting: old?.greeting || "Halo",
       isSimulated: Boolean(demoTimeOverride),
     }),
-    invalidateKeys: [PAWON_KEYS.dashboardSummary, PAWON_KEYS.storeProfile],
+    invalidateKeys: [
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.storeProfile,
+      PAWON_KEYS.notifications,
+      PAWON_KEYS.reminders,
+    ],
     errorMessage: "Gagal memperbarui jam demo WIB",
   });
 

@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
 };
-use chrono::{FixedOffset, Utc};
+use chrono::{Duration, FixedOffset, NaiveDate, Timelike, Utc};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -81,6 +81,82 @@ pub async fn insert_and_broadcast_notification(
     Ok(dto)
 }
 
+/// Pure due-check for a scheduled reminder against a target WIB `HH:MM` and date.
+pub fn is_reminder_due(
+    is_active: bool,
+    schedule_hhmm: &str,
+    frequency: &str,
+    last_triggered_date: Option<NaiveDate>,
+    target_hhmm: &str,
+    today_wib: NaiveDate,
+    force_demo: bool,
+) -> bool {
+    if !is_active || schedule_hhmm != target_hhmm {
+        return false;
+    }
+    if force_demo {
+        return true;
+    }
+    if last_triggered_date == Some(today_wib) {
+        return false;
+    }
+    if frequency == "mingguan"
+        && let Some(prev) = last_triggered_date
+        && today_wib.signed_duration_since(prev) < Duration::days(7)
+    {
+        return false;
+    }
+    true
+}
+
+/// Returns the active effective WIB `HH:MM` (`demo_time_override` if set, otherwise real-time WIB)
+/// and whether demo simulation is active.
+pub async fn get_effective_wib_hhmm(pool: &PgPool) -> (String, bool) {
+    let override_hhmm: Option<String> = sqlx::query_scalar(
+        "SELECT demo_time_override FROM store_profiles ORDER BY updated_at DESC LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .flatten();
+
+    if let Some(hhmm) = override_hhmm
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return (hhmm.to_string(), true);
+    }
+
+    let wib = FixedOffset::east_opt(7 * 3600).expect("valid +07:00 offset");
+    let now_wib = Utc::now().with_timezone(&wib);
+    (format!("{:02}:{:02}", now_wib.hour(), now_wib.minute()), false)
+}
+
+async fn mark_reminder_triggered(
+    pool: &PgPool,
+    id: Uuid,
+    frequency: &str,
+    today_wib: NaiveDate,
+) -> Result<(), AppError> {
+    sqlx::query(
+        r#"
+        UPDATE pawon_reminders
+        SET last_triggered_date = $1,
+            is_active = CASE WHEN $2 = 'sekali' THEN FALSE ELSE is_active END,
+            updated_at = NOW()
+        WHERE id = $3
+        "#,
+    )
+    .bind(today_wib)
+    .bind(frequency)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Evaluates active reminders matching the given WIB HH:MM (used by 60s scheduler and Demo Clock).
 pub async fn evaluate_due_reminders_for_hhmm(
     state: &AppState,
@@ -91,52 +167,92 @@ pub async fn evaluate_due_reminders_for_hhmm(
     let wib = FixedOffset::east_opt(7 * 3600).expect("valid +07:00 offset");
     let today_wib = Utc::now().with_timezone(&wib).date_naive();
 
-    let rows = if force_demo {
-        sqlx::query(
-            r#"
-            SELECT id, title, reminder_type
-            FROM pawon_reminders
-            WHERE is_active = TRUE AND schedule_hhmm = $1
-            "#,
-        )
-        .bind(hhmm)
-        .fetch_all(pool)
-        .await?
-    } else {
-        sqlx::query(
-            r#"
-            SELECT id, title, reminder_type
-            FROM pawon_reminders
-            WHERE is_active = TRUE
-              AND schedule_hhmm = $1
-              AND (last_triggered_date IS NULL OR last_triggered_date < $2)
-            "#,
-        )
-        .bind(hhmm)
-        .bind(today_wib)
-        .fetch_all(pool)
-        .await?
-    };
+    let rows = sqlx::query(
+        r#"
+        SELECT id, title, schedule_hhmm, frequency, reminder_type, is_active, last_triggered_date
+        FROM pawon_reminders
+        WHERE is_active = TRUE AND schedule_hhmm = $1
+        "#,
+    )
+    .bind(hhmm)
+    .fetch_all(pool)
+    .await?;
 
-    let count = rows.len();
+    let mut triggered = 0usize;
     for row in rows {
         let id: Uuid = row.get("id");
         let title: String = row.get("title");
+        let schedule_hhmm: String = row.get("schedule_hhmm");
+        let frequency: String = row.get("frequency");
         let reminder_type: String = row.get("reminder_type");
+        let is_active: bool = row.get("is_active");
+        let last_triggered_date: Option<NaiveDate> = row.get("last_triggered_date");
+
+        if !is_reminder_due(
+            is_active,
+            &schedule_hhmm,
+            &frequency,
+            last_triggered_date,
+            hhmm,
+            today_wib,
+            force_demo,
+        ) {
+            continue;
+        }
 
         let detail = build_reminder_contextual_message(pool, &reminder_type).await?;
         insert_and_broadcast_notification(state, pool, "reminder", &title, &detail).await?;
+        triggered += 1;
 
         if !force_demo {
-            sqlx::query("UPDATE pawon_reminders SET last_triggered_date = $1, updated_at = NOW() WHERE id = $2")
-                .bind(today_wib)
-                .bind(id)
-                .execute(pool)
-                .await?;
+            mark_reminder_triggered(pool, id, &frequency, today_wib).await?;
         }
     }
 
-    Ok(count)
+    Ok(triggered)
+}
+
+/// Immediately triggers a newly created reminder if its schedule matches the active effective clock.
+pub async fn evaluate_new_reminder_against_clock(
+    state: &AppState,
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<bool, AppError> {
+    let Some(row) = sqlx::query(
+        "SELECT title, schedule_hhmm, frequency, reminder_type, is_active FROM pawon_reminders WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(false);
+    };
+
+    let is_active: bool = row.get("is_active");
+    let schedule_hhmm: String = row.get("schedule_hhmm");
+    if !is_active {
+        return Ok(false);
+    }
+
+    let (effective_hhmm, is_simulated) = get_effective_wib_hhmm(pool).await;
+    if schedule_hhmm != effective_hhmm {
+        return Ok(false);
+    }
+
+    let title: String = row.get("title");
+    let frequency: String = row.get("frequency");
+    let reminder_type: String = row.get("reminder_type");
+
+    let detail = build_reminder_contextual_message(pool, &reminder_type).await?;
+    insert_and_broadcast_notification(state, pool, "reminder", &title, &detail).await?;
+
+    if !is_simulated {
+        let wib = FixedOffset::east_opt(7 * 3600).expect("valid +07:00 offset");
+        let today_wib = Utc::now().with_timezone(&wib).date_naive();
+        mark_reminder_triggered(pool, id, &frequency, today_wib).await?;
+    }
+
+    Ok(true)
 }
 
 async fn build_reminder_contextual_message(
@@ -493,10 +609,13 @@ pub async fn create_reminder(
     )
     .await?;
 
+    let reminder_id: Uuid = row.get("id");
+    let _ = evaluate_new_reminder_against_clock(&state, pool, reminder_id).await;
+
     Ok(Json(ReminderResponse {
         success: true,
         data: ReminderDto {
-            id: row.get("id"),
+            id: reminder_id,
             title: row.get("title"),
             schedule_hhmm: row.get("schedule_hhmm"),
             frequency: row.get("frequency"),
@@ -868,4 +987,34 @@ pub async fn subscribe_push(
         success: true,
         message: "Langganan Web Push tersimpan".to_string(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reminder_due_handles_demo_and_frequencies() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let yesterday = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        let last_week = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+
+        // Inactive or non-matching time never fires
+        assert!(!is_reminder_due(false, "05:30", "harian", None, "05:30", today, true));
+        assert!(!is_reminder_due(true, "05:30", "harian", None, "05:31", today, true));
+
+        // Demo mode forces trigger even if already triggered today
+        assert!(is_reminder_due(true, "05:30", "harian", Some(today), "05:30", today, true));
+
+        // Real-time mode skips if already triggered today
+        assert!(!is_reminder_due(true, "05:30", "harian", Some(today), "05:30", today, false));
+        assert!(is_reminder_due(true, "05:30", "harian", Some(yesterday), "05:30", today, false));
+
+        // Weekly reminders enforce 7-day interval
+        assert!(!is_reminder_due(true, "18:00", "mingguan", Some(yesterday), "18:00", today, false));
+        assert!(is_reminder_due(true, "18:00", "mingguan", Some(last_week), "18:00", today, false));
+
+        // One-time reminder fires when untriggered
+        assert!(is_reminder_due(true, "20:30", "sekali", None, "20:30", today, false));
+    }
 }
