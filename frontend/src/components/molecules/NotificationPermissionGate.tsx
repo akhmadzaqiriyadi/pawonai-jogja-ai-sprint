@@ -17,11 +17,13 @@ export async function showBrowserPopupNotification(
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
 
-  const options: NotificationOptions = {
+  const options: NotificationOptions & { renotify?: boolean; vibrate?: number[] } = {
     body,
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192.png",
     tag: tag || "pawonai-alert",
+    renotify: true,
+    vibrate: [200, 100, 200],
     data: { url: "/notifikasi" },
   };
 

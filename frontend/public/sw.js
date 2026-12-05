@@ -1,4 +1,4 @@
-const CACHE_NAME = "pawonai-v3";
+const CACHE_NAME = "pawonai-v4";
 const OFFLINE_DB_NAME = "pawonai-offline-db";
 const OFFLINE_STORE_NAME = "mutation_queue";
 const PRECACHE_ASSETS = [
@@ -105,6 +105,8 @@ self.addEventListener("push", (event) => {
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
       tag: payload.tag,
+      renotify: true,
+      vibrate: [200, 100, 200],
       data: { url: payload.url },
     })
   );
