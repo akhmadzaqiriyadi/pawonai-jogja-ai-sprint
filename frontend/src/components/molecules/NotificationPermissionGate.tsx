@@ -23,6 +23,7 @@ export async function showBrowserPopupNotification(
     badge: "/icons/icon-192.png",
     tag: tag || "pawonai-alert",
     renotify: true,
+    requireInteraction: true,
     vibrate: [200, 100, 200],
     data: { url: "/notifikasi" },
   };
