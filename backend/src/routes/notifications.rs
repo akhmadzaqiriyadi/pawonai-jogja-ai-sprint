@@ -160,6 +160,16 @@ async fn mark_reminder_triggered(
     Ok(())
 }
 
+fn publish_reminders_updated(state: &AppState, message: &str) {
+    state.publish_realtime(RealtimeEvent {
+        event_type: "reminders.updated".to_string(),
+        domain: "reminders".to_string(),
+        message: message.to_string(),
+        invalidate_keys: vec!["reminders".to_string(), "activity-logs".to_string()],
+        timestamp: Utc::now(),
+    });
+}
+
 /// Evaluates active reminders matching the given WIB HH:MM (used by 60s scheduler and Demo Clock).
 pub async fn evaluate_due_reminders_for_hhmm(
     state: &AppState,
@@ -614,6 +624,7 @@ pub async fn create_reminder(
 
     let reminder_id: Uuid = row.get("id");
     let _ = evaluate_new_reminder_against_clock(&state, pool, reminder_id).await;
+    publish_reminders_updated(&state, &format!("Pengingat baru: {title}"));
 
     Ok(Json(ReminderResponse {
         success: true,
@@ -701,6 +712,8 @@ pub async fn update_reminder(
     .fetch_one(pool)
     .await?;
 
+    publish_reminders_updated(&state, &format!("Pengingat diperbarui: {title}"));
+
     Ok(Json(ReminderResponse {
         success: true,
         data: ReminderDto {
@@ -743,6 +756,7 @@ pub async fn delete_reminder(
     if deleted.is_none() {
         return Err(AppError::NotFound("Pengingat tidak ditemukan".to_string()));
     }
+    publish_reminders_updated(&state, "Pengingat dihapus");
     Ok(Json(MessageResponse {
         success: true,
         message: "Pengingat dihapus".to_string(),
