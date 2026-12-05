@@ -1,0 +1,16 @@
+export const PAWON_KEYS = {
+  all: ["pawon"] as const,
+  authMe: ["pawon", "auth", "me"] as const,
+  storeProfile: ["pawon", "store-profile"] as const,
+  categories: ["pawon", "categories"] as const,
+  suppliers: ["pawon", "suppliers"] as const,
+  ingredients: ["pawon", "ingredients"] as const,
+  products: ["pawon", "products"] as const,
+  shopping: ["pawon", "shopping-items"] as const,
+  sales: ["pawon", "sales"] as const,
+  orders: ["pawon", "orders"] as const,
+  purchases: ["pawon", "purchases"] as const,
+  logs: ["pawon", "activity-logs"] as const,
+  notifications: ["pawon", "notifications"] as const,
+  reminders: ["pawon", "reminders"] as const,
+};
