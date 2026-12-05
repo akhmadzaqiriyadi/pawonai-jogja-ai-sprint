@@ -12,6 +12,7 @@ pub struct AppConfig {
     pub cors_allowed_origins: Vec<String>,
     pub gemini_api_key: Option<String>,
     pub gemini_model: String,
+    pub admin_pin: Option<String>,
 }
 
 impl AppConfig {
@@ -54,6 +55,10 @@ impl AppConfig {
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "gemini-2.5-flash".to_string());
+        let admin_pin = env::var("ADMIN_PIN")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
 
         Ok(Self {
             host,
@@ -65,6 +70,7 @@ impl AppConfig {
             cors_allowed_origins,
             gemini_api_key,
             gemini_model,
+            admin_pin,
         })
     }
 

@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
                 .patch(store::update_demo_clock)
                 .put(store::update_demo_clock),
         )
+        .route("/admin/verify-pin", post(store::verify_admin_pin))
         .route("/activity-logs", get(store::list_activity_logs))
         // Categories
         .route(

@@ -21,6 +21,7 @@ fn test_state(db: Option<sqlx::PgPool>) -> AppState {
         cors_allowed_origins: Vec::new(),
         gemini_api_key: None,
         gemini_model: "gemini-2.5-flash".to_string(),
+        admin_pin: None,
     };
     AppState::new(db, None, config)
 }
