@@ -45,6 +45,12 @@ make dev-fe
 make check
 ```
 
+## Environment Live & Workflow Branch
+
+- **Frontend Live:** `https://pawon-sprint.uchfastlab.it.com`
+- **Backend API:** `https://api-pawon-sprint.uchfastlab.it.com` ([Scalar Docs](https://api-pawon-sprint.uchfastlab.it.com/docs) · [Health](https://api-pawon-sprint.uchfastlab.it.com/health))
+- **Aturan Branch:** Dilarang direct push ke `main` untuk fitur/bugfix — wajib buat branch terpisah (`feat/<nama>`, `fix/<nama>`) dan merge lewat **Pull Request** setelah CI hijau.
+
 ## Dokumentasi Tim
 - Baca **[AGENTS.md](./AGENTS.md)** untuk standar kode, aturan package manager (`bun`), dan checklist verifikasi.
 - Baca **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** untuk memahami gambaran besar sistem.

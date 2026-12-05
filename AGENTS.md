@@ -11,9 +11,14 @@ Dokumen ini adalah panduan wajib bagi seluruh AI coding agent dan developer yang
 1. **Package Manager Frontend WAJIB `bun` / `bunx`**:
    - Dilarang menggunakan `npm`, `yarn`, `pnpm`, atau `npx`.
    - Install dependency: `cd frontend && bun add <pkg>` (atau `bun install --offline` bila offline).
-2. **Keamanan Git (Dilarang Auto Commit/Push)**:
-   - Jangan pernah menjalankan `git commit` atau `git push` secara otomatis tanpa instruksi eksplisit dari pemilik repo.
-   - Gunakan format Conventional Commits (`feat(fe): ...`, `fix(be): ...`, `docs: ...`).
+2. **Keamanan Git & Aturan Branch (WAJIB)**:
+   - **Dilarang direct commit/push ke `main`** untuk pengerjaan fitur/bugfix — wajib buat branch terpisah sesuai konvensi:
+     - Fitur: `feat/<nama-fitur>` (contoh: `feat/auth-pin`, `feat/kasir-pos`)
+     - Bugfix: `fix/<nama-bug>` (contoh: `fix/hpp-rounding`)
+     - Docs/CI: `docs/<topik>` atau `ci/<topik>`
+   - Semua perubahan masuk ke `main` melalui **Pull Request (PR)** setelah CI hijau. Setiap merge ke `main` otomatis men-trigger deploy ke VPS.
+   - Jangan pernah menjalankan `git commit` atau `git push` otomatis tanpa instruksi eksplisit dari pemilik repo.
+   - Gunakan format Conventional Commits (`feat(fe): ...`, `fix(be): ...`, `docs: ...`, `ci: ...`).
 3. **Zero Unsafe & Zero Secret Leak**:
    - Backend Rust menerapkan `unsafe_code = "forbid"` di `Cargo.toml`.
    - Jangan pernah menyimpan API key (`GEMINI_API_KEY`, DB credentials, token) ke dalam kode atau file yang di-commit. Gunakan `.env` (yang sudah di-ignore oleh `.gitignore`) dan catat variabelnya di `.env.example`.
