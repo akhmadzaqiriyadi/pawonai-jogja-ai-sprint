@@ -13,7 +13,8 @@ use crate::{
         ai_realtime::{
             CreateNotificationPayload, CreateReminderPayload, NotificationDto,
             NotificationListQuery, NotificationListResponse, NotificationResponse, RealtimeEvent,
-            ReminderDto, ReminderListResponse, ReminderResponse, UpdateReminderPayload,
+            ReminderDto, ReminderListResponse, ReminderResponse, SubscribePushRequest,
+            SubscribePushResponse, UpdateReminderPayload, VapidPublicKeyResponse,
         },
         auth_store::MessageResponse,
         calc_total_pages, clamp_pagination,
@@ -68,6 +69,14 @@ pub async fn insert_and_broadcast_notification(
         invalidate_keys: vec!["notifications".to_string()],
         timestamp: Utc::now(),
     });
+
+    spawn_web_push_dispatch(
+        pool.clone(),
+        state.http.clone(),
+        title.to_string(),
+        message.to_string(),
+        Some(notif_type.to_string()),
+    );
 
     Ok(dto)
 }
@@ -652,5 +661,195 @@ pub async fn trigger_reminder(
     Ok(Json(NotificationResponse {
         success: true,
         data: notif,
+    }))
+}
+
+async fn get_or_init_vapid_keys(
+    pool: &PgPool,
+) -> Result<crate::webpush::VapidKeyMaterial, AppError> {
+    if let (Ok(pub_k), Ok(priv_k)) = (
+        std::env::var("VAPID_PUBLIC_KEY"),
+        std::env::var("VAPID_PRIVATE_KEY"),
+    ) && !pub_k.trim().is_empty()
+        && !priv_k.trim().is_empty()
+    {
+        return Ok(crate::webpush::VapidKeyMaterial {
+            public_key_b64url: pub_k.trim().to_string(),
+            private_pkcs8_b64url: priv_k.trim().to_string(),
+        });
+    }
+
+    if let Some((public_key, private_key_pkcs8)) = sqlx::query_as::<_, (String, String)>(
+        "SELECT public_key, private_key_pkcs8 FROM pawon_vapid_keys WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok(crate::webpush::VapidKeyMaterial {
+            public_key_b64url: public_key,
+            private_pkcs8_b64url: private_key_pkcs8,
+        });
+    }
+
+    let generated = crate::webpush::generate_vapid_keypair().map_err(AppError::Internal)?;
+    sqlx::query(
+        r#"
+        INSERT INTO pawon_vapid_keys (id, public_key, private_key_pkcs8)
+        VALUES (1, $1, $2)
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .bind(&generated.public_key_b64url)
+    .bind(&generated.private_pkcs8_b64url)
+    .execute(pool)
+    .await?;
+
+    let (public_key, private_key_pkcs8) = sqlx::query_as::<_, (String, String)>(
+        "SELECT public_key, private_key_pkcs8 FROM pawon_vapid_keys WHERE id = 1",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    Ok(crate::webpush::VapidKeyMaterial {
+        public_key_b64url: public_key,
+        private_pkcs8_b64url: private_key_pkcs8,
+    })
+}
+
+pub fn spawn_web_push_dispatch(
+    db: PgPool,
+    http: reqwest::Client,
+    title: String,
+    message: String,
+    tag: Option<String>,
+) {
+    tokio::spawn(async move {
+        let Ok(subs) = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT endpoint, p256dh, auth FROM pawon_push_subscriptions",
+        )
+        .fetch_all(&db)
+        .await
+        else {
+            return;
+        };
+        if subs.is_empty() {
+            return;
+        }
+        let Ok(vapid) = get_or_init_vapid_keys(&db).await else {
+            return;
+        };
+
+        let payload_bytes = serde_json::json!({
+            "title": title,
+            "message": message,
+            "url": "/notifikasi",
+            "tag": tag.unwrap_or_else(|| "pawonai-push".to_string()),
+        })
+        .to_string()
+        .into_bytes();
+
+        for (endpoint, p256dh, auth) in subs {
+            let Ok(jwt) = crate::webpush::sign_vapid_jwt(
+                &endpoint,
+                "mailto:admin@pawonai.id",
+                &vapid.private_pkcs8_b64url,
+            ) else {
+                continue;
+            };
+            let Ok(encrypted) =
+                crate::webpush::encrypt_rfc8291_aes128gcm(&p256dh, &auth, &payload_bytes)
+            else {
+                continue;
+            };
+
+            let res = http
+                .post(&endpoint)
+                .header(
+                    "Authorization",
+                    format!("vapid t={jwt}, k={}", vapid.public_key_b64url),
+                )
+                .header("Content-Encoding", "aes128gcm")
+                .header("Content-Type", "application/octet-stream")
+                .header("TTL", "86400")
+                .body(encrypted)
+                .send()
+                .await;
+
+            if let Ok(resp) = res
+                && matches!(resp.status().as_u16(), 404 | 410)
+            {
+                let _ = sqlx::query("DELETE FROM pawon_push_subscriptions WHERE endpoint = $1")
+                    .bind(&endpoint)
+                    .execute(&db)
+                    .await;
+            }
+        }
+    });
+}
+
+/// Get or auto-generate the server VAPID public key for Web Push subscription.
+#[utoipa::path(
+    get,
+    path = "/api/v1/pawon/push/vapid-public-key",
+    tag = "Notifications",
+    responses(
+        (status = 200, description = "VAPID public key", body = VapidPublicKeyResponse)
+    )
+)]
+pub async fn get_vapid_public_key(
+    State(state): State<AppState>,
+) -> Result<Json<VapidPublicKeyResponse>, AppError> {
+    let pool = require_db(&state)?;
+    let keys = get_or_init_vapid_keys(pool).await?;
+    Ok(Json(VapidPublicKeyResponse {
+        success: true,
+        public_key: keys.public_key_b64url,
+    }))
+}
+
+/// Save or update a browser Web Push subscription (iOS PWA / Android / Desktop).
+#[utoipa::path(
+    post,
+    path = "/api/v1/pawon/push/subscribe",
+    tag = "Notifications",
+    request_body = SubscribePushRequest,
+    responses(
+        (status = 200, description = "Push subscription saved", body = SubscribePushResponse),
+        (status = 400, description = "Invalid subscription endpoint", body = ErrorResponse)
+    )
+)]
+pub async fn subscribe_push(
+    State(state): State<AppState>,
+    Json(payload): Json<SubscribePushRequest>,
+) -> Result<Json<SubscribePushResponse>, AppError> {
+    let pool = require_db(&state)?;
+    let endpoint = payload.endpoint.trim();
+    if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
+        return Err(AppError::BadRequest(
+            "Endpoint push harus berupa URL valid".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO pawon_push_subscriptions (endpoint, p256dh, auth, user_agent, updated_at)
+        VALUES ($1, $2, $3, $4, NOW())
+        ON CONFLICT (endpoint)
+        DO UPDATE SET p256dh = EXCLUDED.p256dh,
+                      auth = EXCLUDED.auth,
+                      user_agent = COALESCE(EXCLUDED.user_agent, pawon_push_subscriptions.user_agent),
+                      updated_at = NOW()
+        "#,
+    )
+    .bind(endpoint)
+    .bind(payload.keys.p256dh.trim())
+    .bind(payload.keys.auth.trim())
+    .bind(payload.user_agent.as_deref().map(str::trim))
+    .execute(pool)
+    .await?;
+
+    Ok(Json(SubscribePushResponse {
+        success: true,
+        message: "Langganan Web Push tersimpan".to_string(),
     }))
 }

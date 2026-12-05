@@ -164,7 +164,12 @@ pub fn router() -> Router<AppState> {
         .route(
             "/reminders/{id}/trigger",
             post(notifications::trigger_reminder),
-        );
+        )
+        .route(
+            "/push/vapid-public-key",
+            get(notifications::get_vapid_public_key),
+        )
+        .route("/push/subscribe", post(notifications::subscribe_push));
 
     Router::new()
         .route("/health", get(health::health_check))
