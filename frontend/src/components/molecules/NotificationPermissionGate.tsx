@@ -107,6 +107,11 @@ export function NotificationPermissionGate({ enabled }: NotificationPermissionGa
   }, []);
 
   useEffect(() => {
+    const timer = setTimeout(syncPermission, 0);
+    return () => clearTimeout(timer);
+  }, [syncPermission]);
+
+  useEffect(() => {
     if (!enabled) return;
     const onFocusOrVisible = () => syncPermission();
     window.addEventListener("focus", onFocusOrVisible);

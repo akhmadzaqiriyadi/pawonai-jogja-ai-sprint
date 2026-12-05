@@ -102,6 +102,7 @@ export function useIngredients(enabled: boolean) {
       PAWON_KEYS.logs,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
+      PAWON_KEYS.analytics,
     ],
     errorMessage: "Gagal sinkron bahan baku",
   });
@@ -175,6 +176,7 @@ export function useIngredients(enabled: boolean) {
       PAWON_KEYS.logs,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
+      PAWON_KEYS.analytics,
     ],
     errorMessage: "Gagal memperbarui stok",
   });

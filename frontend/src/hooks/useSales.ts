@@ -81,7 +81,8 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
       PAWON_KEYS.logs,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
-      ["pawon", "analytics"],
+      PAWON_KEYS.analytics,
+      PAWON_KEYS.posSuggest,
     ],
     errorMessage: "Gagal mencatat penjualan",
   });
@@ -142,7 +143,8 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
       PAWON_KEYS.logs,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
-      ["pawon", "analytics"],
+      PAWON_KEYS.analytics,
+      PAWON_KEYS.posSuggest,
     ],
     errorMessage: "Gagal mengoreksi transaksi kasir",
   });
@@ -160,7 +162,8 @@ export function useSales(enabled: boolean, menus: MenuItem[]) {
       PAWON_KEYS.ingredients,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
-      ["pawon", "analytics"],
+      PAWON_KEYS.analytics,
+      PAWON_KEYS.posSuggest,
     ],
     errorMessage: "Gagal menghapus transaksi kasir",
   });

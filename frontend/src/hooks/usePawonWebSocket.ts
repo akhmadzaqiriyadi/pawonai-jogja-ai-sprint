@@ -13,7 +13,7 @@ const KEY_MAP: Record<string, readonly unknown[]> = {
   "dashboard-summary": PAWON_KEYS.dashboardSummary,
   "ai-insights": PAWON_KEYS.aiInsights,
   "ai-proposals": PAWON_KEYS.aiProposals,
-  analytics: ["pawon", "analytics"],
+  analytics: PAWON_KEYS.analytics,
   categories: PAWON_KEYS.categories,
   suppliers: PAWON_KEYS.suppliers,
   ingredients: PAWON_KEYS.ingredients,
@@ -76,7 +76,13 @@ export function usePawonWebSocket({
           });
         }
 
-        if (event.eventType === "notification.created") {
+        if (
+          event.eventType === "notification.created" ||
+          event.eventType === "notification" ||
+          event.eventType === "ai_proposal" ||
+          event.domain === "notifications" ||
+          event.domain === "reminders"
+        ) {
           onNotifRef.current?.(event);
         }
       };
@@ -106,8 +112,15 @@ export function usePawonWebSocket({
 
       socket.onopen = () => {
         if (disposed) return;
+        const wasReconnecting = attempt > 0;
         attempt = 0;
         setStatus("connected");
+        if (wasReconnecting) {
+          void queryClient.invalidateQueries({
+            queryKey: PAWON_KEYS.all,
+            refetchType: "active",
+          });
+        }
       };
 
       socket.onmessage = (msg) => {
@@ -120,6 +133,9 @@ export function usePawonWebSocket({
           for (const key of event.invalidateKeys || []) {
             const qk = KEY_MAP[key];
             if (qk) targets.add(qk);
+            if (key === "sales" || key === "products") {
+              targets.add(PAWON_KEYS.posSuggest);
+            }
           }
           for (const qk of targets) {
             void queryClient.invalidateQueries({

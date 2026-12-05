@@ -11,12 +11,13 @@ function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        staleTime: 2 * 60 * 1000,
+        staleTime: 60 * 1000,
         gcTime: 30 * 60 * 1000,
         placeholderData: keepPreviousData,
+        networkMode: "offlineFirst",
         retry: 1,
-        refetchOnWindowFocus: false,
-        refetchOnReconnect: false,
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
       },
       mutations: {
         retry: 0,

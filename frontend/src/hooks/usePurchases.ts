@@ -109,6 +109,7 @@ export function usePurchases(
       PAWON_KEYS.logs,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
+      PAWON_KEYS.analytics,
     ],
     errorMessage: "Gagal mengoreksi nota belanja",
   });
@@ -117,7 +118,14 @@ export function usePurchases(
     queryKey: PAWON_KEYS.purchases,
     mutationFn: (id) => apiFetch(`/purchases/${id}`, { method: "DELETE" }),
     updater: (old = [], id) => old.filter((p) => p.id !== id),
-    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
+    invalidateKeys: [
+      PAWON_KEYS.ingredients,
+      PAWON_KEYS.products,
+      PAWON_KEYS.logs,
+      PAWON_KEYS.dashboardSummary,
+      PAWON_KEYS.aiInsights,
+      PAWON_KEYS.analytics,
+    ],
     errorMessage: "Gagal menghapus riwayat pembelian",
   });
 
@@ -186,6 +194,7 @@ export function usePurchases(
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.logs, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.dashboardSummary, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.aiInsights, refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.analytics, refetchType: "active" });
     },
   });
 
@@ -229,6 +238,7 @@ export function usePurchases(
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.logs, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.dashboardSummary, refetchType: "active" });
       void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.aiInsights, refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.analytics, refetchType: "active" });
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "Gagal menyimpan belanja ke database");

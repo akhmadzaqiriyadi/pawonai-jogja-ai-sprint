@@ -6,6 +6,8 @@ export const PAWON_KEYS = {
   dashboardSummary: ["pawon", "dashboard-summary"] as const,
   aiInsights: ["pawon", "ai", "insights"] as const,
   aiProposals: ["pawon", "ai", "proposals"] as const,
+  posSuggest: ["pawon", "ai", "pos-suggest"] as const,
+  analytics: ["pawon", "analytics"] as const,
   analyticsReport: (days: number, categoryId?: string) =>
     ["pawon", "analytics", "report", days, categoryId ?? "all"] as const,
   categories: ["pawon", "categories"] as const,

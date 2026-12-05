@@ -59,7 +59,8 @@ export function useAiProposals(enabled: boolean) {
       PAWON_KEYS.logs,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
-      ["pawon", "analytics"],
+      PAWON_KEYS.analytics,
+      PAWON_KEYS.posSuggest,
     ];
     for (const qk of keys) {
       void queryClient.invalidateQueries({ queryKey: qk, refetchType: "active" });
@@ -133,7 +134,8 @@ export function useAiCopilot() {
         PAWON_KEYS.logs,
         PAWON_KEYS.dashboardSummary,
         PAWON_KEYS.aiInsights,
-        ["pawon", "analytics"],
+        PAWON_KEYS.analytics,
+        PAWON_KEYS.posSuggest,
       ];
       for (const qk of keys) {
         void queryClient.invalidateQueries({ queryKey: qk, refetchType: "active" });
@@ -226,7 +228,7 @@ export function usePosSuggest(
   );
 
   const query = useQuery({
-    queryKey: ["pawon", "ai", "pos-suggest", cartKey, customerNote || ""],
+    queryKey: [...PAWON_KEYS.posSuggest, cartKey, customerNote || ""],
     queryFn: () =>
       apiFetch<BackendPosSuggestResponse>("/ai/pos-suggest", {
         method: "POST",

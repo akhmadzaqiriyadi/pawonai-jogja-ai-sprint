@@ -281,18 +281,33 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
 
   const handleRealtimeEvent = useCallback(
     (event: RealtimeWsEvent) => {
-      if (
-        event.entity === "low_stock" ||
-        event.entity === "low_margin" ||
-        event.entity === "price_alert" ||
-        event.entity === "reminder" ||
-        event.entity === "order"
-      ) {
-        ui.showToast(`${event.title}: ${event.message}`);
+      const target = event.entity || event.domain || event.eventType;
+      const shouldNotify =
+        target === "low_stock" ||
+        target === "low_margin" ||
+        target === "price_alert" ||
+        target === "reminder" ||
+        target === "reminders" ||
+        target === "order" ||
+        target === "orders" ||
+        target === "notifications" ||
+        target === "notification" ||
+        target === "ai-proposals" ||
+        target === "ai_proposal";
+
+      if (shouldNotify && event.message) {
+        const resolvedTitle =
+          event.title ||
+          (event.eventType === "ai_proposal"
+            ? "Usulan Aksi PawonAI"
+            : target === "reminders" || target === "reminder"
+              ? "Pengingat Dapur PawonAI"
+              : "Notifikasi PawonAI");
+        ui.showToast(`${resolvedTitle}: ${event.message}`);
         void showBrowserPopupNotification(
-          event.title,
+          resolvedTitle,
           event.message,
-          event.notificationId ?? event.entity
+          event.notificationId ?? target
         );
       }
     },
