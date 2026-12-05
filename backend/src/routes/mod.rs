@@ -1,8 +1,11 @@
+pub mod ai;
 pub mod auth;
 pub mod health;
 pub mod master;
+pub mod notifications;
 pub mod operations;
 pub mod store;
+pub mod ws;
 
 use axum::{
     Router,
@@ -13,6 +16,7 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     let pawon_routes = Router::new()
+        .route("/ws", get(ws::ws_handler))
         .route("/dashboard/summary", get(operations::dashboard_summary))
         .route("/auth/login", post(auth::auth_login))
         .route("/auth/logout", post(auth::auth_logout))
@@ -122,6 +126,39 @@ pub fn router() -> Router<AppState> {
                 .put(operations::update_sale)
                 .patch(operations::update_sale)
                 .delete(operations::delete_sale),
+        )
+        // AI & HITL Agent Proposals
+        .route("/ai/voice-command", post(ai::ai_voice_command))
+        .route("/ai/scan-receipt", post(ai::ai_scan_receipt))
+        .route("/ai/copilot", post(ai::ai_copilot))
+        .route("/ai/insights", get(ai::ai_insights))
+        .route("/ai/proposals", get(ai::list_ai_proposals))
+        .route("/ai/proposals/{id}/accept", post(ai::accept_ai_proposal))
+        .route("/ai/proposals/{id}/reject", post(ai::reject_ai_proposal))
+        // Notifications & Cron Reminders
+        .route(
+            "/notifications",
+            get(notifications::list_notifications).post(notifications::create_notification),
+        )
+        .route(
+            "/notifications/read-all",
+            patch(notifications::mark_all_notifications_read),
+        )
+        .route(
+            "/notifications/{id}",
+            patch(notifications::mark_notification_read).delete(notifications::delete_notification),
+        )
+        .route(
+            "/reminders",
+            get(notifications::list_reminders).post(notifications::create_reminder),
+        )
+        .route(
+            "/reminders/{id}",
+            patch(notifications::update_reminder).delete(notifications::delete_reminder),
+        )
+        .route(
+            "/reminders/{id}/trigger",
+            post(notifications::trigger_reminder),
         );
 
     Router::new()

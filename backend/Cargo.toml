@@ -6,12 +6,16 @@ description = "PawonAI Backend (Jogja AI Innovation Sprint 2026)"
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha1_smol = "1"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "uuid", "chrono", "migrate"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }

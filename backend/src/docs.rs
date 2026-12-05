@@ -3,6 +3,13 @@ use utoipa::OpenApi;
 use crate::{
     error::ErrorResponse,
     models::{
+        ai_realtime::{
+            AiCommandResponse, AiInsightsDto, AiInsightsResponse, AiProposalActionResponse,
+            AiProposalDto, AiProposalListResponse, CopilotPayload, CreateNotificationPayload,
+            CreateReminderPayload, NotificationDto, NotificationListResponse, NotificationResponse,
+            ReminderDto, ReminderListResponse, ReminderResponse, ScanReceiptPayload,
+            UpdateReminderPayload, VoiceCommandPayload,
+        },
         auth_store::{
             ActivityLogDto, ActivityLogsPageResponse, AuthMeResponse, DemoClockDto,
             DemoClockResponse, LoginRequest, LoginResponse, MessageResponse, StoreProfileDto,
@@ -87,6 +94,23 @@ use crate::{
         crate::routes::operations::create_sale,
         crate::routes::operations::update_sale,
         crate::routes::operations::delete_sale,
+        crate::routes::ai::ai_voice_command,
+        crate::routes::ai::ai_scan_receipt,
+        crate::routes::ai::ai_copilot,
+        crate::routes::ai::ai_insights,
+        crate::routes::ai::list_ai_proposals,
+        crate::routes::ai::accept_ai_proposal,
+        crate::routes::ai::reject_ai_proposal,
+        crate::routes::notifications::list_notifications,
+        crate::routes::notifications::create_notification,
+        crate::routes::notifications::mark_all_notifications_read,
+        crate::routes::notifications::mark_notification_read,
+        crate::routes::notifications::delete_notification,
+        crate::routes::notifications::list_reminders,
+        crate::routes::notifications::create_reminder,
+        crate::routes::notifications::update_reminder,
+        crate::routes::notifications::delete_reminder,
+        crate::routes::notifications::trigger_reminder,
     ),
     components(
         schemas(
@@ -155,6 +179,24 @@ use crate::{
             UpdateSalePayload,
             DashboardSummaryDto,
             DashboardSummaryResponse,
+            VoiceCommandPayload,
+            ScanReceiptPayload,
+            CopilotPayload,
+            AiProposalDto,
+            AiCommandResponse,
+            AiProposalListResponse,
+            AiProposalActionResponse,
+            AiInsightsDto,
+            AiInsightsResponse,
+            NotificationDto,
+            NotificationListResponse,
+            NotificationResponse,
+            CreateNotificationPayload,
+            ReminderDto,
+            ReminderListResponse,
+            ReminderResponse,
+            CreateReminderPayload,
+            UpdateReminderPayload,
         )
     ),
     tags(
@@ -171,7 +213,10 @@ use crate::{
         (name = "Purchases", description = "Kulakan history & stock/price reconciliation"),
         (name = "Orders", description = "Incoming customer orders CRUD"),
         (name = "Sales", description = "Kasir POS sales & BOM stock deduction/reconciliation"),
-        (name = "Dashboard", description = "Aggregated revenue, profit, low-stock, & demo clock summary")
+        (name = "Dashboard", description = "Aggregated revenue, profit, low-stock, & demo clock summary"),
+        (name = "AI", description = "Gemini + Javanese Knowledge Base & HITL Agree/Reject proposals"),
+        (name = "Notifications", description = "Real-time notifications inbox"),
+        (name = "Reminders", description = "DB-backed WIB cron reminders")
     )
 )]
 pub struct ApiDoc;

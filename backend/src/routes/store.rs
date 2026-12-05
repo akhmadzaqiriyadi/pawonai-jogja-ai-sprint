@@ -344,6 +344,18 @@ pub async fn update_demo_clock(
 
     record_activity_log(pool, "sistem", "Audit", "Simulasi Jam Demo", &log_desc, 0).await?;
 
+    if let Some(ref hhmm) = normalized {
+        let _ =
+            crate::routes::notifications::evaluate_due_reminders_for_hhmm(&state, pool, hhmm, true)
+                .await;
+    }
+
+    if let Some(ref hhmm) = normalized {
+        let _ =
+            crate::routes::notifications::evaluate_due_reminders_for_hhmm(&state, pool, hhmm, true)
+                .await;
+    }
+
     Ok(Json(DemoClockResponse {
         success: true,
         data: dto,
