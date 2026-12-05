@@ -8,8 +8,10 @@ use crate::{
             AiCommandResponse, AiFeedbackDto, AiFeedbackPayload, AiFeedbackResponse, AiInsightsDto,
             AiInsightsResponse, AiProposalActionResponse, AiProposalDto, AiProposalListResponse,
             CopilotPayload, CreateNotificationPayload, CreateReminderPayload, NotificationDto,
-            NotificationListResponse, NotificationResponse, ReminderDto, ReminderListResponse,
-            ReminderResponse, ScanReceiptPayload, UpdateReminderPayload, VoiceCommandPayload,
+            NotificationListResponse, NotificationResponse, PushSubscriptionKeys, ReminderDto,
+            ReminderListResponse, ReminderResponse, ScanReceiptPayload, SubscribePushRequest,
+            SubscribePushResponse, UpdateReminderPayload, VapidPublicKeyResponse,
+            VoiceCommandPayload,
         },
         analytics::{
             AnalyticsReportDto, AnalyticsReportResponse, AnalyticsSummaryDto, CategoryAnalyticsDto,
@@ -121,6 +123,8 @@ use crate::{
         crate::routes::notifications::update_reminder,
         crate::routes::notifications::delete_reminder,
         crate::routes::notifications::trigger_reminder,
+        crate::routes::notifications::get_vapid_public_key,
+        crate::routes::notifications::subscribe_push,
     ),
     components(
         schemas(
@@ -225,6 +229,10 @@ use crate::{
             ReminderResponse,
             CreateReminderPayload,
             UpdateReminderPayload,
+            VapidPublicKeyResponse,
+            PushSubscriptionKeys,
+            SubscribePushRequest,
+            SubscribePushResponse,
         )
     ),
     tags(

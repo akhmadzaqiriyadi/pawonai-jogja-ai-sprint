@@ -256,3 +256,34 @@ pub struct UpdateReminderPayload {
     pub reminder_type: Option<String>,
     pub is_active: Option<bool>,
 }
+
+// --- Web Push (VAPID) ---
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VapidPublicKeyResponse {
+    pub success: bool,
+    pub public_key: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PushSubscriptionKeys {
+    pub p256dh: String,
+    pub auth: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribePushRequest {
+    pub endpoint: String,
+    pub keys: PushSubscriptionKeys,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribePushResponse {
+    pub success: bool,
+    pub message: String,
+}
