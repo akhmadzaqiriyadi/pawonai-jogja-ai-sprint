@@ -392,9 +392,7 @@ async fn execute_decision_in_db(
             )
             .await?;
             let _ = crate::routes::notifications::evaluate_new_reminder_against_clock(
-                state,
-                pool,
-                rem_id,
+                state, pool, rem_id,
             )
             .await;
             Ok(Some(rem_id))

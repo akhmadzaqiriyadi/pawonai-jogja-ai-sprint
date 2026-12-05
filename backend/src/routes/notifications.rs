@@ -131,7 +131,10 @@ pub async fn get_effective_wib_hhmm(pool: &PgPool) -> (String, bool) {
 
     let wib = FixedOffset::east_opt(7 * 3600).expect("valid +07:00 offset");
     let now_wib = Utc::now().with_timezone(&wib);
-    (format!("{:02}:{:02}", now_wib.hour(), now_wib.minute()), false)
+    (
+        format!("{:02}:{:02}", now_wib.hour(), now_wib.minute()),
+        false,
+    )
 }
 
 async fn mark_reminder_triggered(
@@ -1000,21 +1003,67 @@ mod tests {
         let last_week = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
 
         // Inactive or non-matching time never fires
-        assert!(!is_reminder_due(false, "05:30", "harian", None, "05:30", today, true));
-        assert!(!is_reminder_due(true, "05:30", "harian", None, "05:31", today, true));
+        assert!(!is_reminder_due(
+            false, "05:30", "harian", None, "05:30", today, true
+        ));
+        assert!(!is_reminder_due(
+            true, "05:30", "harian", None, "05:31", today, true
+        ));
 
         // Demo mode forces trigger even if already triggered today
-        assert!(is_reminder_due(true, "05:30", "harian", Some(today), "05:30", today, true));
+        assert!(is_reminder_due(
+            true,
+            "05:30",
+            "harian",
+            Some(today),
+            "05:30",
+            today,
+            true
+        ));
 
         // Real-time mode skips if already triggered today
-        assert!(!is_reminder_due(true, "05:30", "harian", Some(today), "05:30", today, false));
-        assert!(is_reminder_due(true, "05:30", "harian", Some(yesterday), "05:30", today, false));
+        assert!(!is_reminder_due(
+            true,
+            "05:30",
+            "harian",
+            Some(today),
+            "05:30",
+            today,
+            false
+        ));
+        assert!(is_reminder_due(
+            true,
+            "05:30",
+            "harian",
+            Some(yesterday),
+            "05:30",
+            today,
+            false
+        ));
 
         // Weekly reminders enforce 7-day interval
-        assert!(!is_reminder_due(true, "18:00", "mingguan", Some(yesterday), "18:00", today, false));
-        assert!(is_reminder_due(true, "18:00", "mingguan", Some(last_week), "18:00", today, false));
+        assert!(!is_reminder_due(
+            true,
+            "18:00",
+            "mingguan",
+            Some(yesterday),
+            "18:00",
+            today,
+            false
+        ));
+        assert!(is_reminder_due(
+            true,
+            "18:00",
+            "mingguan",
+            Some(last_week),
+            "18:00",
+            today,
+            false
+        ));
 
         // One-time reminder fires when untriggered
-        assert!(is_reminder_due(true, "20:30", "sekali", None, "20:30", today, false));
+        assert!(is_reminder_due(
+            true, "20:30", "sekali", None, "20:30", today, false
+        ));
     }
 }
