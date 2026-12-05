@@ -130,8 +130,8 @@ test.describe.serial("PawonAI Daily User Flow (Pagi -> Siang -> Sore -> Malam)",
     await expect(page.getByText("Aktivitas Terkini")).toBeVisible();
   });
 
-  test("2. Pagi (05:00): Simulasi jam, Notifikasi & Pengingat, Belanja CRUD, dan Master Kategori/Menu", async () => {
-    await setDemoClockPreset("05:00 Pagi (04:59:58)", "Simulasi 04:59", "Halo Pagi");
+  test("2. Pagi (05:30): Simulasi jam, Notifikasi & Pengingat, Belanja CRUD, dan Master Kategori/Menu", async () => {
+    await setDemoClockPreset("05:30 Pagi (05:29:58)", "Simulasi 05:29", "Halo Pagi");
 
     // Notifikasi & Pengingat otomatis
     await page.goto("/notifikasi");

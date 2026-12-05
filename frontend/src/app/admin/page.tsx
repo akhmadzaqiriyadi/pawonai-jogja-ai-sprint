@@ -17,11 +17,17 @@ interface UniversalPreset {
 }
 
 const UNIVERSAL_PRESETS: UniversalPreset[] = [
-  { label: "05:00 Pagi (04:59:58)", startHhmmss: "04:59:58", targetHhmm: "05:00" },
-  { label: "12:00 Siang (11:59:58)", startHhmmss: "11:59:58", targetHhmm: "12:00" },
-  { label: "17:00 Sore (16:59:58)", startHhmmss: "16:59:58", targetHhmm: "17:00" },
-  { label: "20:00 Malam (19:59:58)", startHhmmss: "19:59:58", targetHhmm: "20:00" },
+  { label: "05:30 Pagi (05:29:58)", startHhmmss: "05:29:58", targetHhmm: "05:30" },
+  { label: "12:30 Siang (12:29:58)", startHhmmss: "12:29:58", targetHhmm: "12:30" },
+  { label: "18:00 Sore (17:59:58)", startHhmmss: "17:59:58", targetHhmm: "18:00" },
+  { label: "20:30 Malam (20:29:58)", startHhmmss: "20:29:58", targetHhmm: "20:30" },
 ];
+
+function twoSecondsBeforeHhmm(hhmm: string): string | null {
+  const secs = parseHhmmssToSeconds(`${hhmm}:00`);
+  if (secs === null) return null;
+  return formatSecondsToHhmmss(secs - 2);
+}
 
 function parseHhmmssToSeconds(raw: string): number | null {
   const trimmed = raw.trim();
@@ -392,18 +398,36 @@ export default function AdminDemoPortalPage() {
                     {r.time} WIB · {r.repeat}
                   </div>
                 </div>
-                <LiquidButton
-                  variant="glass"
-                  style={{ minHeight: 32, padding: "4px 10px", fontSize: 11.5, flexShrink: 0 }}
-                  onClick={() => {
-                    void triggerReminderNow(r.id).then(() => {
-                      showToast(`Pengingat "${r.title}" dikirim`);
-                    });
-                  }}
-                >
-                  <BellIcon />
-                  <span>Tes</span>
-                </LiquidButton>
+                <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                  <LiquidButton
+                    variant="glass"
+                    style={{ minHeight: 32, padding: "4px 10px", fontSize: 11.5 }}
+                    onClick={() => {
+                      const start = twoSecondsBeforeHhmm(r.time);
+                      if (start) {
+                        void startUniversalClock(
+                          start,
+                          `Mulai ${start} → masuk ${r.time} WIB dalam 2 detik`
+                        );
+                      }
+                    }}
+                  >
+                    <ZapIcon size={12} />
+                    <span>2 dtk sblm</span>
+                  </LiquidButton>
+                  <LiquidButton
+                    variant="glass"
+                    style={{ minHeight: 32, padding: "4px 10px", fontSize: 11.5 }}
+                    onClick={() => {
+                      void triggerReminderNow(r.id).then(() => {
+                        showToast(`Pengingat "${r.title}" dikirim`);
+                      });
+                    }}
+                  >
+                    <BellIcon />
+                    <span>Tes</span>
+                  </LiquidButton>
+                </div>
               </div>
             ))}
           </div>
