@@ -117,6 +117,21 @@ pub struct UpdateDemoClockRequest {
     pub demo_time_override: Option<String>,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminVerifyPinRequest {
+    #[schema(example = "000000")]
+    pub pin: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminVerifyPinResponse {
+    pub success: bool,
+    pub verified: bool,
+    pub message: String,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityLogDto {

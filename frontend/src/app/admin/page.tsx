@@ -1,11 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BellIcon, LiquidButton, ZapIcon } from "@/components/atoms";
+import { BellIcon, LiquidButton, ShieldCheckIcon, ZapIcon } from "@/components/atoms";
 import { AppPageTemplate } from "@/components/templates";
 import { usePawonai } from "@/context/PawonaiContext";
 import { useReminders } from "@/hooks";
+import { apiFetch } from "@/lib/api";
 import styles from "@/styles/pawonai.module.css";
+
+const ADMIN_UNLOCK_KEY = "pawon_admin_unlocked";
 
 interface UniversalPreset {
   label: string;
@@ -69,9 +72,54 @@ export default function AdminDemoPortalPage() {
   } = usePawonai();
   const { reminders, triggerReminderNow } = useReminders(isLoggedIn);
 
+  const [adminUnlocked, setAdminUnlocked] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return sessionStorage.getItem(ADMIN_UNLOCK_KEY) === "1";
+  });
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [verifyingPin, setVerifyingPin] = useState(false);
   const [customInput, setCustomInput] = useState("04:59:58");
   const [tickingSec, setTickingSec] = useState<number | null>(null);
   const lastSyncedHhmmRef = useRef<string | null>(null);
+
+  const handleUnlockAdmin = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const clean = pinInput.trim();
+      if (!clean) {
+        setPinError("Masukkan PIN Admin");
+        return;
+      }
+      setVerifyingPin(true);
+      setPinError(null);
+      try {
+        await apiFetch<{ verified: boolean }>("/admin/verify-pin", {
+          method: "POST",
+          body: JSON.stringify({ pin: clean }),
+        });
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+        }
+        setAdminUnlocked(true);
+        setPinInput("");
+        showToast("Akses Portal Admin dibuka");
+      } catch (err) {
+        setPinError(err instanceof Error ? err.message : "PIN Admin tidak valid");
+      } finally {
+        setVerifyingPin(false);
+      }
+    },
+    [pinInput, showToast]
+  );
+
+  const handleLockAdmin = useCallback(() => {
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+    }
+    setAdminUnlocked(false);
+    showToast("Portal Admin dikunci");
+  }, [showToast]);
 
   // Advance simulated universal clock every 1 second and sync backend whenever minute rolls over (:00)
   useEffect(() => {
@@ -132,7 +180,66 @@ export default function AdminDemoPortalPage() {
     <AppPageTemplate>
       <div data-gsap-item className={styles.sectionHeader}>
         <span className={styles.sectionTitle}>Portal Admin · Demo Simulator</span>
+        {adminUnlocked && (
+          <LiquidButton
+            variant="glass"
+            style={{ minHeight: 30, padding: "4px 10px", fontSize: 11.5 }}
+            onClick={handleLockAdmin}
+          >
+            Kunci
+          </LiquidButton>
+        )}
       </div>
+
+      {!adminUnlocked ? (
+        <form
+          data-gsap-item
+          className={styles.card}
+          onSubmit={handleUnlockAdmin}
+          style={{ gap: 12 }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <ShieldCheckIcon size={18} />
+            <div style={{ fontSize: 14, fontWeight: 750, color: "#08182e" }}>
+              Verifikasi PIN Admin
+            </div>
+          </div>
+          <div style={{ fontSize: 12.5, color: "#52647c", lineHeight: 1.45 }}>
+            Masukkan PIN khusus Admin untuk mengakses simulator jam universal dan kontrol
+            pengingat demo.
+          </div>
+          <input
+            type="password"
+            inputMode="numeric"
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value)}
+            placeholder="Masukkan PIN Admin..."
+            aria-label="PIN Admin"
+            autoFocus
+            style={{
+              height: 44,
+              borderRadius: 12,
+              border: "1px solid rgba(8, 61, 98, 0.18)",
+              padding: "0 14px",
+              fontSize: 16,
+              fontWeight: 700,
+              letterSpacing: "0.2em",
+              background: "rgba(255, 255, 255, 0.85)",
+              color: "#08182e",
+            }}
+          />
+          {pinError && (
+            <div style={{ fontSize: 12, fontWeight: 650, color: "#b91c1c" }}>
+              {pinError}
+            </div>
+          )}
+          <LiquidButton type="submit" variant="primary" disabled={verifyingPin}>
+            <ShieldCheckIcon size={14} />
+            <span>{verifyingPin ? "Memverifikasi..." : "Buka Portal Admin"}</span>
+          </LiquidButton>
+        </form>
+      ) : (
+        <>
 
       <div data-gsap-item className={styles.card}>
         <div
@@ -302,6 +409,8 @@ export default function AdminDemoPortalPage() {
           </div>
         )}
       </div>
+        </>
+      )}
     </AppPageTemplate>
   );
 }

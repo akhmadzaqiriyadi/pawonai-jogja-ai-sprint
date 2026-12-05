@@ -11,9 +11,9 @@ use crate::{
     error::{AppError, ErrorResponse},
     models::{
         auth_store::{
-            ActivityLogDto, ActivityLogQuery, ActivityLogsPageResponse, DemoClockDto,
-            DemoClockResponse, StoreProfileDto, StoreProfileResponse, UpdateDemoClockRequest,
-            UpdateStoreProfileRequest,
+            ActivityLogDto, ActivityLogQuery, ActivityLogsPageResponse, AdminVerifyPinRequest,
+            AdminVerifyPinResponse, DemoClockDto, DemoClockResponse, StoreProfileDto,
+            StoreProfileResponse, UpdateDemoClockRequest, UpdateStoreProfileRequest,
         },
         calc_total_pages, clamp_pagination, sanitize_search_pattern,
     },
@@ -359,6 +359,43 @@ pub async fn update_demo_clock(
     Ok(Json(DemoClockResponse {
         success: true,
         data: dto,
+    }))
+}
+
+/// Verify Admin PIN configured via ADMIN_PIN environment variable.
+#[utoipa::path(
+    post,
+    path = "/api/v1/pawon/admin/verify-pin",
+    tag = "Demo Clock",
+    request_body = AdminVerifyPinRequest,
+    responses(
+        (status = 200, description = "Admin PIN verified", body = AdminVerifyPinResponse),
+        (status = 401, description = "Invalid Admin PIN", body = ErrorResponse),
+        (status = 500, description = "ADMIN_PIN not configured", body = ErrorResponse)
+    )
+)]
+pub async fn verify_admin_pin(
+    State(state): State<AppState>,
+    Json(payload): Json<AdminVerifyPinRequest>,
+) -> Result<Json<AdminVerifyPinResponse>, AppError> {
+    let expected = state
+        .config
+        .admin_pin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::Internal("ADMIN_PIN belum dikonfigurasi pada server".to_string())
+        })?;
+
+    if payload.pin.trim() != expected {
+        return Err(AppError::Unauthorized("PIN Admin tidak valid".to_string()));
+    }
+
+    Ok(Json(AdminVerifyPinResponse {
+        success: true,
+        verified: true,
+        message: "Akses Portal Admin dibuka".to_string(),
     }))
 }
 
