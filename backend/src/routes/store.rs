@@ -9,10 +9,13 @@ use uuid::Uuid;
 
 use crate::{
     error::{AppError, ErrorResponse},
-    models::auth_store::{
-        ActivityLogDto, ActivityLogQuery, ActivityLogsPageResponse, DemoClockDto,
-        DemoClockResponse, StoreProfileDto, StoreProfileResponse, UpdateDemoClockRequest,
-        UpdateStoreProfileRequest,
+    models::{
+        auth_store::{
+            ActivityLogDto, ActivityLogQuery, ActivityLogsPageResponse, DemoClockDto,
+            DemoClockResponse, StoreProfileDto, StoreProfileResponse, UpdateDemoClockRequest,
+            UpdateStoreProfileRequest,
+        },
+        calc_total_pages, clamp_pagination, sanitize_search_pattern,
     },
     routes::auth::authenticate_user,
     state::AppState,
@@ -366,9 +369,7 @@ pub async fn list_activity_logs(
     let pool = require_db(&state)?;
     let _ = authenticate_user(pool, &headers).await?;
 
-    let page = query.page.unwrap_or(1).max(1);
-    let limit = query.limit.unwrap_or(20).clamp(1, 100);
-    let offset = (page - 1) * limit;
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
 
     let activity_type = query
         .activity_type
@@ -377,12 +378,7 @@ pub async fn list_activity_logs(
         .filter(|s| !s.is_empty() && *s != "all")
         .map(str::to_lowercase);
 
-    let search_pattern = query
-        .search
-        .as_deref()
-        .map(|s| s.replace(['%', '_', '\\'], "\\$&").trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("%{s}%"));
+    let search_pattern = sanitize_search_pattern(query.search.as_deref());
 
     let total: i64 = sqlx::query_scalar(
         r#"
@@ -433,5 +429,6 @@ pub async fn list_activity_logs(
         total,
         page,
         limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }

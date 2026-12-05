@@ -1,9 +1,49 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::models::{auth_store::DemoClockDto, master::IngredientDto};
+
+// --- List Query Params ---
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingListQuery {
+    pub page: Option<i64>,
+    pub limit: Option<i64>,
+    pub search: Option<String>,
+    pub is_checked: Option<bool>,
+    pub supplier_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseListQuery {
+    pub page: Option<i64>,
+    pub limit: Option<i64>,
+    pub search: Option<String>,
+    pub source_type: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderListQuery {
+    pub page: Option<i64>,
+    pub limit: Option<i64>,
+    pub search: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct SaleListQuery {
+    pub page: Option<i64>,
+    pub limit: Option<i64>,
+    pub search: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+}
 
 // --- Shopping Items ---
 
@@ -28,6 +68,10 @@ pub struct ShoppingItemDto {
 pub struct ShoppingListResponse {
     pub success: bool,
     pub items: Vec<ShoppingItemDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -101,6 +145,10 @@ pub struct PurchaseDto {
 pub struct PurchaseListResponse {
     pub success: bool,
     pub items: Vec<PurchaseDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -163,6 +211,10 @@ pub struct OrderDto {
 pub struct OrderListResponse {
     pub success: bool,
     pub items: Vec<OrderDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -232,6 +284,10 @@ pub struct SaleDto {
 pub struct SaleListResponse {
     pub success: bool,
     pub items: Vec<SaleDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

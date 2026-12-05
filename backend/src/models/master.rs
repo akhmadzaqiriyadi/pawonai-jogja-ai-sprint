@@ -6,8 +6,12 @@ use uuid::Uuid;
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 pub struct MasterListQuery {
+    pub page: Option<i64>,
+    pub limit: Option<i64>,
     pub search: Option<String>,
     pub low_stock_only: Option<bool>,
+    pub category_id: Option<Uuid>,
+    pub supplier_id: Option<Uuid>,
 }
 
 // --- Categories ---
@@ -27,6 +31,10 @@ pub struct CategoryDto {
 pub struct CategoryListResponse {
     pub success: bool,
     pub items: Vec<CategoryDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -65,6 +73,10 @@ pub struct SupplierDto {
 pub struct SupplierListResponse {
     pub success: bool,
     pub items: Vec<SupplierDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -123,6 +135,10 @@ pub struct IngredientDto {
 pub struct IngredientListResponse {
     pub success: bool,
     pub items: Vec<IngredientDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -203,6 +219,10 @@ pub struct ProductDto {
 pub struct ProductListResponse {
     pub success: bool,
     pub items: Vec<ProductDto>,
+    pub total: i64,
+    pub page: i64,
+    pub limit: i64,
+    pub total_pages: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
