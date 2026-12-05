@@ -1,8 +1,9 @@
 use std::time::Duration;
 
-use chrono::{FixedOffset, Timelike, Utc};
 use pawon_ai_be::{
-    build_app, config::AppConfig, routes::notifications::evaluate_due_reminders_for_hhmm,
+    build_app,
+    config::AppConfig,
+    routes::notifications::{evaluate_due_reminders_for_hhmm, get_effective_wib_hhmm},
     state::AppState,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -77,16 +78,14 @@ async fn main() {
     let bind_addr = config.bind_addr();
     let state = AppState::new(db, redis, config);
 
-    // Background 60-second WIB reminder evaluator
+    // Background 60-second WIB reminder evaluator (respects active demo_time_override)
     let bg_state = state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
-        let wib = FixedOffset::east_opt(7 * 3600).expect("valid +07:00 offset");
         loop {
             interval.tick().await;
             if let Some(pool) = &bg_state.db {
-                let now_wib = Utc::now().with_timezone(&wib);
-                let hhmm = format!("{:02}:{:02}", now_wib.hour(), now_wib.minute());
+                let (hhmm, _is_simulated) = get_effective_wib_hhmm(pool).await;
                 if let Err(err) =
                     evaluate_due_reminders_for_hhmm(&bg_state, pool, &hhmm, false).await
                 {
