@@ -74,6 +74,8 @@ export default function AdminDemoPortalPage() {
     demoClock,
     updateDemoClock,
     isUpdatingDemoClock,
+    wsStatus,
+    notifications,
     showToast,
   } = usePawonai();
   const { reminders, triggerReminderNow } = useReminders(isLoggedIn);
@@ -260,17 +262,30 @@ export default function AdminDemoPortalPage() {
           <div style={{ fontSize: 12, fontWeight: 700, color: "#52647c" }}>
             SIMULASI JAM UNIVERSAL (HH:MM:SS)
           </div>
-          <span
-            className={`${styles.badge} ${
-              demoClock?.isSimulated || tickingSec !== null
-                ? styles.badgeWarn
-                : styles.badgeOk
-            }`}
-          >
-            {demoClock?.isSimulated || tickingSec !== null
-              ? `Simulasi ${demoClock?.effectiveTimeWib ?? formatSecondsToHhmm(tickingSec ?? 0)}`
-              : `Live ${demoClock?.effectiveTimeWib ?? "WIB"}`}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span
+              className={`${styles.badge} ${
+                wsStatus === "connected" ? styles.badgeOk : styles.badgeWarn
+              }`}
+            >
+              {wsStatus === "connected"
+                ? "WS Terhubung"
+                : wsStatus === "connecting" || wsStatus === "reconnecting"
+                  ? "WS Menyambung..."
+                  : "WS Offline"}
+            </span>
+            <span
+              className={`${styles.badge} ${
+                demoClock?.isSimulated || tickingSec !== null
+                  ? styles.badgeWarn
+                  : styles.badgeOk
+              }`}
+            >
+              {demoClock?.isSimulated || tickingSec !== null
+                ? `Simulasi ${demoClock?.effectiveTimeWib ?? formatSecondsToHhmm(tickingSec ?? 0)}`
+                : `Live ${demoClock?.effectiveTimeWib ?? "WIB"}`}
+            </span>
+          </div>
         </div>
 
         <div
@@ -420,7 +435,9 @@ export default function AdminDemoPortalPage() {
                     style={{ minHeight: 32, padding: "4px 10px", fontSize: 11.5 }}
                     onClick={() => {
                       void triggerReminderNow(r.id).then(() => {
-                        showToast(`Pengingat "${r.title}" dikirim`);
+                        if (wsStatus !== "connected") {
+                          showToast(`Pengingat "${r.title}" dikirim`);
+                        }
                       });
                     }}
                   >
@@ -433,6 +450,20 @@ export default function AdminDemoPortalPage() {
           </div>
         )}
       </div>
+
+      {notifications.length > 0 && (
+        <div data-gsap-item className={styles.card}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "#52647c" }}>
+            NOTIFIKASI REAL-TIME TERBARU ({notifications.length})
+          </div>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: "#08182e" }}>
+            {notifications[0].title}
+          </div>
+          <div style={{ fontSize: 12.5, color: "#52647c", lineHeight: 1.45 }}>
+            {notifications[0].message}
+          </div>
+        </div>
+      )}
         </>
       )}
     </AppPageTemplate>
