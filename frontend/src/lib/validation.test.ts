@@ -2,8 +2,10 @@ import { describe, expect, it } from "bun:test";
 import { parseQtyNumber } from "./api";
 import {
   convertUnitQty,
+  decimalRegisterOptions,
   getFirstZodError,
   normalizeUnit,
+  numericRegisterOptions,
   orderEditSchema,
   purchaseEditSchema,
   saleEditSchema,
@@ -115,5 +117,9 @@ describe("PawonAI CRUD Validation Schemas", () => {
     expect(convertUnitQty(200, "gr", "kg")).toBe(0.2);
     expect(convertUnitQty(0.2, "kg", "gram")).toBe(200);
     expect(convertUnitQty(500, "ml", "liter")).toBe(0.5);
+    expect(numericRegisterOptions.setValueAs("150.000")).toBe(150000);
+    expect(Number.isNaN(numericRegisterOptions.setValueAs("abc"))).toBe(false);
+    expect(decimalRegisterOptions.setValueAs("2,5")).toBe(2.5);
+    expect(Number.isNaN(decimalRegisterOptions.setValueAs("abc"))).toBe(false);
   });
 });

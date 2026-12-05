@@ -370,14 +370,34 @@ export function MenuFormScreen({
                 />
               </FormField>
               <FormField label="Biaya" required error={errors.ingredients?.[idx]?.cost?.message}>
-                <PrefixedInput
-                  prefix="Rp"
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="2000"
-                  onKeyDown={blockNonNumericKey}
-                  {...register(`ingredients.${idx}.cost`, numericRegisterOptions)}
-                />
+                {(() => {
+                  const isMasterLinked = masterIngredients.some(
+                    (m) =>
+                      m.name.trim().toLowerCase() ===
+                      (watchedIngredients?.[idx]?.item || "").trim().toLowerCase()
+                  );
+                  return (
+                    <PrefixedInput
+                      prefix="Rp"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="2000"
+                      readOnly={isMasterLinked}
+                      title={
+                        isMasterLinked
+                          ? "Biaya dihitung otomatis dari Qty × Harga Master Bahan"
+                          : undefined
+                      }
+                      style={
+                        isMasterLinked
+                          ? { background: "rgba(148, 163, 184, 0.14)", color: "#475569" }
+                          : undefined
+                      }
+                      onKeyDown={isMasterLinked ? undefined : blockNonNumericKey}
+                      {...register(`ingredients.${idx}.cost`, numericRegisterOptions)}
+                    />
+                  );
+                })()}
               </FormField>
             </div>
           </div>

@@ -261,7 +261,12 @@ export const numericRegisterOptions = {
   onChange: (e: { target: HTMLInputElement }) => {
     e.target.value = sanitizeNumericInput(e.target.value);
   },
-  setValueAs: (v: unknown) => (v === "" || v === null || v === undefined ? 0 : Number(v)),
+  setValueAs: (v: unknown) => {
+    if (v === "" || v === null || v === undefined) return 0;
+    const cleaned = sanitizeNumericInput(String(v), false);
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : 0;
+  },
 };
 
 export const decimalRegisterOptions = {
