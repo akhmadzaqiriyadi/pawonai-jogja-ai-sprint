@@ -6,10 +6,15 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { FormField, LiquidButton, LiquidSelect, PrefixedInput, TrashIcon, UnitSelect } from "@/components/atoms";
 import {
+  blockNonDecimalKey,
   blockNonNumericKey,
+  convertUnitQty,
   createId,
+  decimalRegisterOptions,
   getFirstFormError,
+  normalizeUnit,
   numericRegisterOptions,
+  sanitizeDecimalInput,
 } from "@/lib/validation";
 import styles from "@/styles/pawonai.module.css";
 import { calcMarginPercent, formatRp, type MasterIngredient, type MenuItem } from "@/types/pawonai";
@@ -23,7 +28,7 @@ const menuEditorSchema = z.object({
     .array(
       z.object({
         item: z.string().trim().min(1, "Nama bahan resep wajib diisi"),
-        qtyAmount: z.number().min(1, "Takaran minimal 1"),
+        qtyAmount: z.number().gt(0, "Takaran harus lebih dari 0"),
         unit: z.string().trim().min(1, "Satuan bahan wajib dipilih"),
         cost: z.number().min(0, "Biaya bahan tidak boleh negatif"),
       })
@@ -34,11 +39,12 @@ const menuEditorSchema = z.object({
 type MenuEditorValues = z.infer<typeof menuEditorSchema>;
 
 function parseQtyParts(raw: string, fallbackUnit = "gr"): { qtyAmount: number; unit: string } {
-  const match = raw.trim().match(/^(\d+)\s*(.*)$/);
-  if (!match) return { qtyAmount: 1, unit: fallbackUnit };
+  const match = raw.trim().match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (!match) return { qtyAmount: 1, unit: normalizeUnit(fallbackUnit) };
+  const parsed = Number(match[1].replace(",", "."));
   return {
-    qtyAmount: Math.max(1, Number(match[1]) || 1),
-    unit: match[2]?.trim() || fallbackUnit,
+    qtyAmount: Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
+    unit: normalizeUnit(match[2]?.trim() || fallbackUnit),
   };
 }
 
@@ -101,6 +107,21 @@ export function MenuFormScreen({
     0
   );
   const margin = calcMarginPercent(computedHpp, Number(watchedSellPrice) || 0);
+
+  const normalizedUnits = Array.from(
+    new Set(units.map((u) => normalizeUnit(u)).filter(Boolean))
+  );
+
+  const recalculateMasterCost = (idx: number, nextQty: number, nextUnit: string) => {
+    const itemName = watchedIngredients?.[idx]?.item || "";
+    const matched = masterIngredients.find(
+      (m) => m.name.trim().toLowerCase() === itemName.trim().toLowerCase()
+    );
+    if (!matched) return;
+    const convertedQty = convertUnitQty(nextQty, nextUnit, matched.unit);
+    const nextCost = Math.max(0, Math.round(convertedQty * matched.pricePerUnit));
+    setValue(`ingredients.${idx}.cost`, nextCost, { shouldValidate: true });
+  };
 
   const handleCreateCategory = () => {
     const clean = newCategory.trim();
@@ -281,8 +302,9 @@ export function MenuFormScreen({
                   onChange={(selectedId) => {
                     const found = masterIngredients.find((m) => m.id === selectedId);
                     if (!found) return;
+                    const normUnit = normalizeUnit(found.unit);
                     setValue(`ingredients.${idx}.item`, found.name, { shouldValidate: true });
-                    setValue(`ingredients.${idx}.unit`, found.unit, { shouldValidate: true });
+                    setValue(`ingredients.${idx}.unit`, normUnit, { shouldValidate: true });
                     setValue(`ingredients.${idx}.qtyAmount`, 1, { shouldValidate: true });
                     setValue(`ingredients.${idx}.cost`, found.pricePerUnit, { shouldValidate: true });
                   }}
@@ -315,17 +337,34 @@ export function MenuFormScreen({
                 <input
                   className={styles.inputField}
                   type="text"
-                  inputMode="numeric"
-                  placeholder="100"
-                  onKeyDown={blockNonNumericKey}
-                  {...register(`ingredients.${idx}.qtyAmount`, numericRegisterOptions)}
+                  inputMode="decimal"
+                  placeholder="0.2"
+                  onKeyDown={blockNonDecimalKey}
+                  {...register(`ingredients.${idx}.qtyAmount`, {
+                    ...decimalRegisterOptions,
+                    onChange: (e: { target: HTMLInputElement }) => {
+                      e.target.value = sanitizeDecimalInput(e.target.value);
+                      const parsedQty = Number(e.target.value);
+                      if (Number.isFinite(parsedQty) && parsedQty >= 0) {
+                        recalculateMasterCost(idx, parsedQty, watchedIngredients?.[idx]?.unit || "gr");
+                      }
+                    },
+                  })}
                 />
               </FormField>
               <FormField label="Satuan" required error={errors.ingredients?.[idx]?.unit?.message}>
                 <UnitSelect
-                  value={watchedIngredients?.[idx]?.unit || "gr"}
-                  onChange={(val) => setValue(`ingredients.${idx}.unit`, val, { shouldValidate: true })}
-                  units={units}
+                  value={normalizeUnit(watchedIngredients?.[idx]?.unit || "gr")}
+                  onChange={(val) => {
+                    const normVal = normalizeUnit(val);
+                    setValue(`ingredients.${idx}.unit`, normVal, { shouldValidate: true });
+                    recalculateMasterCost(
+                      idx,
+                      Number(watchedIngredients?.[idx]?.qtyAmount) || 0,
+                      normVal
+                    );
+                  }}
+                  units={normalizedUnits}
                   onAddUnit={onAddUnit}
                   ariaLabel={`Satuan bahan ${idx + 1}`}
                 />

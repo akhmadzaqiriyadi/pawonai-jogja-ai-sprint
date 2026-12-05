@@ -86,14 +86,27 @@ interface NotificationPermissionGateProps {
   enabled: boolean;
 }
 
+const NOTIF_DISMISSED_KEY = "pawon_notif_gate_dismissed_v1";
+
 export function NotificationPermissionGate({ enabled }: NotificationPermissionGateProps) {
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">(() => {
     if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
     return Notification.permission;
   });
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return sessionStorage.getItem(NOTIF_DISMISSED_KEY) === "1";
+  });
   const [requesting, setRequesting] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+
+  const handleDismiss = useCallback(() => {
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem(NOTIF_DISMISSED_KEY, "1");
+    }
+    setDismissed(true);
+  }, []);
 
   const syncPermission = useCallback(() => {
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -123,7 +136,7 @@ export function NotificationPermissionGate({ enabled }: NotificationPermissionGa
   }, [enabled, syncPermission]);
 
   const blocked =
-    enabled && permission !== "unsupported" && permission !== "granted";
+    enabled && !dismissed && permission !== "unsupported" && permission !== "granted";
 
   useGSAP(
     () => {
@@ -242,12 +255,23 @@ export function NotificationPermissionGate({ enabled }: NotificationPermissionGa
           </div>
         )}
 
-        <div style={{ width: "100%", marginTop: 2 }}>
+        <div style={{ width: "100%", marginTop: 2, display: "flex", flexDirection: "column", gap: 8 }}>
           {isDenied ? (
             <LiquidButton
               variant="primary"
               style={{ width: "100%" }}
-              onClick={syncPermission}
+              onClick={() => {
+                syncPermission();
+                if (typeof window !== "undefined" && "Notification" in window) {
+                  if (Notification.permission === "granted") {
+                    void ensureWebPushSubscribed();
+                  } else {
+                    setHint(
+                      "Browser/APK masih membaca status diblokir. Jika sudah diubah di Pengaturan, muat ulang halaman atau pilih Nanti Saja."
+                    );
+                  }
+                }
+              }}
             >
               Saya Sudah Izinkan, Cek Ulang
             </LiquidButton>
@@ -261,6 +285,13 @@ export function NotificationPermissionGate({ enabled }: NotificationPermissionGa
               {requesting ? "Meminta Izin..." : "Izinkan Notifikasi Pop-Up"}
             </LiquidButton>
           )}
+          <LiquidButton
+            variant="glass"
+            style={{ width: "100%" }}
+            onClick={handleDismiss}
+          >
+            Nanti Saja
+          </LiquidButton>
         </div>
       </div>
     </div>

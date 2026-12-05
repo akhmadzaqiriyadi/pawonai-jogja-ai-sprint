@@ -1,10 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { parseQtyNumber } from "./api";
 import {
+  convertUnitQty,
   getFirstZodError,
+  normalizeUnit,
   orderEditSchema,
   purchaseEditSchema,
   saleEditSchema,
+  sanitizeDecimalInput,
   shoppingItemSchema,
 } from "./validation";
 
@@ -102,5 +105,15 @@ describe("PawonAI CRUD Validation Schemas", () => {
     expect(parseQtyNumber("1,5 liter")).toEqual({ qty: 1.5, unit: "liter" });
     expect(parseQtyNumber("3 box")).toEqual({ qty: 3, unit: "box" });
     expect(parseQtyNumber("tidak valid")).toEqual({ qty: 1, unit: "gram" });
+  });
+
+  it("sanitizes decimal inputs, normalizes unit aliases, and converts metric quantities", () => {
+    expect(sanitizeDecimalInput("0,25")).toBe("0.25");
+    expect(sanitizeDecimalInput("00.2.5kg")).toBe("0.25");
+    expect(normalizeUnit("gram")).toBe("gr");
+    expect(normalizeUnit("Kilogram")).toBe("kg");
+    expect(convertUnitQty(200, "gr", "kg")).toBe(0.2);
+    expect(convertUnitQty(0.2, "kg", "gram")).toBe(200);
+    expect(convertUnitQty(500, "ml", "liter")).toBe(0.5);
   });
 });
