@@ -6,7 +6,10 @@ import { z } from "zod";
 import { FormField, LiquidButton, LiquidSelect, PrefixedInput, UnitSelect } from "@/components/atoms";
 import { parseQtyNumber } from "@/lib/api";
 import {
+  blockNonDecimalKey,
   blockNonNumericKey,
+  decimalRegisterOptions,
+  normalizeUnit,
   numericRegisterOptions,
   shoppingItemSchema,
 } from "@/lib/validation";
@@ -35,10 +38,16 @@ export function ShoppingFormCard({
   onManageSuppliers,
 }: ShoppingFormCardProps) {
   const parsedEditQty = editingItem ? parseQtyNumber(editingItem.qty) : null;
-  const availableUnits =
-    parsedEditQty?.unit && !units.includes(parsedEditQty.unit)
-      ? [...units, parsedEditQty.unit]
-      : units;
+  const availableUnits = Array.from(
+    new Set(
+      [
+        ...units,
+        ...(parsedEditQty?.unit ? [parsedEditQty.unit] : []),
+      ]
+        .map((u) => normalizeUnit(u))
+        .filter(Boolean)
+    )
+  );
 
   const {
     register,
@@ -133,16 +142,16 @@ export function ShoppingFormCard({
           <input
             className={styles.inputField}
             type="text"
-            inputMode="numeric"
+            inputMode="decimal"
             placeholder="2"
-            onKeyDown={blockNonNumericKey}
-            {...register("qtyAmount", numericRegisterOptions)}
+            onKeyDown={blockNonDecimalKey}
+            {...register("qtyAmount", decimalRegisterOptions)}
           />
         </FormField>
         <FormField label="Satuan" required error={errors.unit?.message}>
           <UnitSelect
-            value={watchedUnit || "kg"}
-            onChange={(val) => setValue("unit", val, { shouldValidate: true })}
+            value={normalizeUnit(watchedUnit || "kg")}
+            onChange={(val) => setValue("unit", normalizeUnit(val), { shouldValidate: true })}
             units={availableUnits}
             onAddUnit={onAddUnit}
             ariaLabel="Satuan belanja"
