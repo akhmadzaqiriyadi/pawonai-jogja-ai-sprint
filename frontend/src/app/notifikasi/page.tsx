@@ -14,7 +14,6 @@ export default function NotifikasiPage() {
     reminders,
     setReminders,
     addReminder,
-    triggerReminderNow,
     showToast,
     requestConfirm,
   } = usePawonai();
@@ -30,7 +29,6 @@ export default function NotifikasiPage() {
             prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r))
           )
         }
-        onTriggerReminder={triggerReminderNow}
         onDeleteReminder={(id) => {
           setReminders((prev) => prev.filter((r) => r.id !== id));
           showToast("Pengingat dihapus");

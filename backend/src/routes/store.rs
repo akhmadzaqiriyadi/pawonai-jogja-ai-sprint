@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::{
     error::{AppError, ErrorResponse},
     models::{
+        ai_realtime::RealtimeEvent,
         auth_store::{
             ActivityLogDto, ActivityLogQuery, ActivityLogsPageResponse, AdminVerifyPinRequest,
             AdminVerifyPinResponse, DemoClockDto, DemoClockResponse, StoreProfileDto,
@@ -349,6 +350,19 @@ pub async fn update_demo_clock(
             crate::routes::notifications::evaluate_due_reminders_for_hhmm(&state, pool, hhmm, true)
                 .await;
     }
+
+    state.publish_realtime(RealtimeEvent {
+        event_type: "demo_clock".to_string(),
+        domain: "demo-clock".to_string(),
+        message: log_desc,
+        invalidate_keys: vec![
+            "demo-clock".to_string(),
+            "store-profile".to_string(),
+            "dashboard-summary".to_string(),
+            "activity-logs".to_string(),
+        ],
+        timestamp: Utc::now(),
+    });
 
     Ok(Json(DemoClockResponse {
         success: true,
