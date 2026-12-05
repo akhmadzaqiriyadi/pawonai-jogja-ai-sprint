@@ -148,6 +148,8 @@ export function useMenus(
       PAWON_KEYS.logs,
       PAWON_KEYS.dashboardSummary,
       PAWON_KEYS.aiInsights,
+      PAWON_KEYS.analytics,
+      PAWON_KEYS.posSuggest,
     ],
     errorMessage: "Gagal menyimpan menu",
   });

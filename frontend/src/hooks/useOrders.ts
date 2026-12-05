@@ -171,7 +171,7 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
         ...old,
       ];
     },
-    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary, PAWON_KEYS.analytics],
     errorMessage: "Gagal membuat pesanan baru",
   });
 
@@ -215,7 +215,7 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
         };
       });
     },
-    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary, PAWON_KEYS.analytics],
     errorMessage: "Gagal menyimpan perubahan pesanan",
   });
 
@@ -231,7 +231,7 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
       }),
     updater: (old = [], { id, status }) =>
       old.map((o) => (o.id === id ? { ...o, status } : o)),
-    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary, PAWON_KEYS.analytics],
     errorMessage: "Gagal mengubah status order",
   });
 
@@ -239,7 +239,7 @@ export function useOrders(enabled: boolean, menus: MenuItem[] = []) {
     queryKey: PAWON_KEYS.orders,
     mutationFn: (id) => apiFetch(`/orders/${id}`, { method: "DELETE" }),
     updater: (old = [], id) => old.filter((o) => o.id !== id),
-    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary],
+    invalidateKeys: [PAWON_KEYS.logs, PAWON_KEYS.dashboardSummary, PAWON_KEYS.analytics],
     errorMessage: "Gagal menghapus order",
   });
 

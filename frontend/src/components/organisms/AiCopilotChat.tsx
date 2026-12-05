@@ -127,7 +127,7 @@ function normalizeJavanese(raw: string): string {
 }
 
 const QUICK_PROMPTS = [
-  "Payu ayam goreng 5, es teh 8",
+  "Payu Bakpia Keju 2, Wedang Uwuh 3",
   "Order Bu Ratna Bakpia Keju 5, Es Teh 5",
   "Tuku endog 30 butir 60rb",
   "Elingke kulakan saben jam 5 esuk",
@@ -153,6 +153,49 @@ let globalChatSeq = 0;
 function createChatId(prefix: string): string {
   globalChatSeq += 1;
   return `${prefix}-${Date.now()}-${globalChatSeq}`;
+}
+
+interface TypewriterTextProps {
+  text: string;
+  animate: boolean;
+  onProgress?: () => void;
+}
+
+function TypewriterText({ text, animate, onProgress }: TypewriterTextProps) {
+  const [visibleLen, setVisibleLen] = useState<number>(() => (animate ? 0 : text.length));
+  const onProgressRef = useRef(onProgress);
+
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+
+  useEffect(() => {
+    if (!animate) {
+      return;
+    }
+    const step = Math.max(2, Math.ceil(text.length / 45));
+    const timer = setInterval(() => {
+      setVisibleLen((prev) => {
+        const next = Math.min(text.length, prev + step);
+        onProgressRef.current?.();
+        if (next >= text.length) {
+          clearInterval(timer);
+        }
+        return next;
+      });
+    }, 20);
+    return () => clearInterval(timer);
+  }, [animate, text]);
+
+  const displayed = animate ? text.slice(0, visibleLen) : text;
+  const isTyping = animate && visibleLen < text.length;
+
+  return (
+    <>
+      {displayed}
+      {isTyping && <span className={styles.waCursorBlink} aria-hidden="true" />}
+    </>
+  );
 }
 
 interface AiCopilotChatProps {
@@ -418,7 +461,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
         !res.executed && proposal
           ? {
               id: proposal.id,
-              confirmLabel: "Ya, Eksekusi Aksi Ini",
+              confirmLabel: "Ya, Eksekusi",
               onConfirm: async () => {
                 await acceptProposal(proposal.id);
                 refreshPawonData();
@@ -868,7 +911,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
             reply = {
               id: nextId("a"),
               role: "assistant",
-              text: "Belum ketemu menu yang cocok nih. Coba sebut nama menunya, misal: 'Payu ayam goreng 5, es teh 8'.",
+              text: "Menu yang dimaksud belum ditemukan. Silakan sebutkan nama menu, misalnya: 'Terjual Bakpia Keju 2 box'.",
             };
           }
         } else {
@@ -1128,7 +1171,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
         role: "assistant",
         text:
           "Aku bisa bantu langsung eksekusi operasional warungmu. Coba ketik atau ucapin:\n" +
-          "• 'Payu ayam goreng 5, es teh 8' (catat jualan + potong stok)\n" +
+          "• 'Payu Bakpia Keju 2, Wedang Uwuh 3' (catat jualan + potong stok)\n" +
           "• 'Tuku endog 30 butir 60rb' (catat belanja + update stok)\n" +
           "• 'Stok opo sing meh entek?' (cek stok + masuk daftar belanja)\n" +
           "• 'Menu opo sing paling cuan?' (cek profit & margin guard)",
@@ -1447,37 +1490,51 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
               </div>
             );
           })()}
-        {messages.map((msg) => {
-          const isUser = msg.role === "user";
-          return (
-            <div
-              key={msg.id}
-              className={`${isUser ? styles.waBubbleUser : styles.waBubbleAssistant} ${
-                msg.isNew ? styles.waMsgEnter : ""
-              }`}
-            >
-              {msg.imageUrl && (
-                <div
-                  style={{
-                    position: "relative",
-                    width: 190,
-                    height: 130,
-                    borderRadius: 10,
-                    overflow: "hidden",
-                    marginBottom: 6,
-                    border: "1px solid rgba(255, 255, 255, 0.28)",
-                  }}
-                >
-                  <Image
-                    src={msg.imageUrl}
-                    alt="Foto nota belanja"
-                    fill
-                    unoptimized
-                    style={{ objectFit: "cover" }}
+        {(() => {
+          const latestAssistantId =
+            [...messages].reverse().find((m) => m.role === "assistant")?.id ?? null;
+          return messages.map((msg) => {
+            const isUser = msg.role === "user";
+            const shouldTypewrite = !isUser && Boolean(msg.isNew) && msg.id === latestAssistantId;
+            return (
+              <div
+                key={msg.id}
+                className={`${isUser ? styles.waBubbleUser : styles.waBubbleAssistant} ${
+                  msg.isNew ? styles.waMsgEnter : ""
+                }`}
+              >
+                {msg.imageUrl && (
+                  <div
+                    style={{
+                      position: "relative",
+                      width: 190,
+                      height: 130,
+                      borderRadius: 10,
+                      overflow: "hidden",
+                      marginBottom: 6,
+                      border: "1px solid rgba(255, 255, 255, 0.28)",
+                    }}
+                  >
+                    <Image
+                      src={msg.imageUrl}
+                      alt="Foto nota belanja"
+                      fill
+                      unoptimized
+                      style={{ objectFit: "cover" }}
+                    />
+                  </div>
+                )}
+                <div>
+                  <TypewriterText
+                    text={msg.text}
+                    animate={shouldTypewrite}
+                    onProgress={() => {
+                      if (scrollRef.current) {
+                        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                      }
+                    }}
                   />
                 </div>
-              )}
-              <div>{msg.text}</div>
 
               {(confirmStates[msg.pendingConfirm?.id || ""]?.badges || msg.badges) && (
                 <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>
@@ -1628,13 +1685,27 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
                           background: selected ? "rgba(8, 61, 98, 0.14)" : "rgba(255,255,255,0.55)",
                           color: selected ? "#083d62" : "#52647c",
                           borderRadius: 999,
-                          padding: "2px 8px",
-                          fontSize: 10.5,
+                          padding: "4px 10px",
+                          fontSize: 11,
                           fontWeight: 650,
                           cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          touchAction: "manipulation",
                         }}
                       >
-                        {rating === "up" ? "Membantu" : "Perbaiki"}
+                        {rating === "up" ? (
+                          <>
+                            <CheckIcon size={11} />
+                            <span>Membantu</span>
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangleIcon size={11} />
+                            <span>Perbaiki</span>
+                          </>
+                        )}
                       </button>
                     );
                   })}
@@ -1665,7 +1736,36 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
               )}
             </div>
           );
-        })}
+          });
+        })()}
+        {(isCopilotPending || isScanningPurchase) && (
+          <div
+            className={`${styles.waBubbleAssistant} ${styles.waMsgEnter}`}
+            aria-live="polite"
+            aria-label="PawonAI sedang mengetik"
+          >
+            <div className={styles.waTypingRow}>
+              <span className={styles.waTypingDots} aria-hidden="true">
+                <span className={styles.waTypingDot} />
+                <span className={styles.waTypingDot} />
+                <span className={styles.waTypingDot} />
+              </span>
+              <span style={{ fontSize: 12, color: "#475569", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}>
+                {isScanningPurchase ? (
+                  <>
+                    <CameraIcon size={13} />
+                    <span>Membaca nota belanja...</span>
+                  </>
+                ) : (
+                  <>
+                    <ZapIcon size={13} />
+                    <span>PawonAI sedang mengetik...</span>
+                  </>
+                )}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className={styles.waComposer}>
@@ -1776,7 +1876,10 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
                   display: "inline-block",
                 }}
               />
-              <span>{voiceStatus}</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <MicIcon size={13} />
+                <span>{voiceStatus}</span>
+              </span>
             </span>
             <button
               type="button"
@@ -1790,9 +1893,13 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
                 fontSize: 11,
                 fontWeight: 700,
                 cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
               }}
             >
-              Stop
+              <XIcon size={11} />
+              <span>Stop</span>
             </button>
           </div>
         )}
@@ -1811,10 +1918,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
           <div className={styles.waInputPill}>
             <button
               type="button"
-              onClick={(e) => {
-                triggerSpringPress(e.currentTarget, 0.9);
-                handleToggleMedia();
-              }}
+              onClick={handleToggleMedia}
               className={`${styles.waInlineGlassBtn} ${
                 mediaMenuOpen || cameraActive || notaPreview
                   ? styles.waInlineGlassBtnActive
@@ -1846,8 +1950,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
 
             <button
               type="button"
-              onClick={(e) => {
-                triggerSpringPress(e.currentTarget, 0.92);
+              onClick={() => {
                 if (isRecording) stopRecording();
                 setVoiceLang((prev) => (prev === "id-ID" ? "jv-ID" : "id-ID"));
               }}
@@ -1865,7 +1968,6 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
             <button
               type="submit"
               disabled={isScanningPurchase}
-              onClick={(e) => triggerSpringPress(e.currentTarget, 0.9)}
               className={styles.waActionOrb}
               aria-label={isScanningPurchase ? "Memindai nota" : "Kirim pesan"}
               title={isScanningPurchase ? "Memindai..." : "Kirim"}
@@ -1875,10 +1977,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
           ) : (
             <button
               type="button"
-              onClick={(e) => {
-                triggerSpringPress(e.currentTarget, 0.9);
-                handleToggleVoice();
-              }}
+              onClick={handleToggleVoice}
               className={`${styles.waActionOrb} ${
                 isRecording ? styles.waActionOrbRecording : styles.waActionOrbGlass
               }`}

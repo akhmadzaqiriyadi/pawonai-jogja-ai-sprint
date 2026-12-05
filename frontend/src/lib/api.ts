@@ -468,13 +468,15 @@ export interface BackendNotification {
 
 export interface RealtimeWsEvent {
   eventType: string;
-  entity: string;
-  title: string;
+  domain?: string;
+  entity?: string;
+  title?: string;
   message: string;
-  severity: "info" | "warn" | "critical" | "success";
+  severity?: "info" | "warn" | "critical" | "success";
   notificationId?: string | null;
   invalidateKeys: string[];
-  createdAt: string;
+  createdAt?: string;
+  timestamp?: string;
 }
 
 export interface BackendReminder {

@@ -21,9 +21,23 @@ export function MarginReportCard({
         <span>Estimasi Laba Bersih Bulan Ini</span>
         <strong>{formatRp(monthlyProfit)}</strong>
       </div>
-      <div className={styles.rowLine}>
-        <span>Bahan Fluktuatif</span>
-        <strong style={{ color: "#b45309", whiteSpace: "normal", textAlign: "right" }}>
+      <div
+        className={styles.rowLine}
+        style={{ flexWrap: "wrap", alignItems: "flex-start", gap: 6 }}
+      >
+        <span style={{ flex: "0 0 auto", whiteSpace: "nowrap" }}>
+          Bahan Fluktuatif
+        </span>
+        <strong
+          style={{
+            color: "#b45309",
+            whiteSpace: "normal",
+            flex: "1 1 180px",
+            minWidth: 0,
+            textAlign: "right",
+            lineHeight: 1.4,
+          }}
+        >
           {fluctuationAlert}
         </strong>
       </div>
