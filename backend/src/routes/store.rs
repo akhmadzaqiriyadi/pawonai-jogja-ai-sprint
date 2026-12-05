@@ -83,7 +83,7 @@ pub fn classify_wib_period(hour: u32) -> (&'static str, &'static str) {
     }
 }
 
-fn build_demo_clock_dto(override_hhmm: Option<String>) -> DemoClockDto {
+pub fn build_demo_clock_dto(override_hhmm: Option<String>) -> DemoClockDto {
     if let Some(ref hhmm) = override_hhmm
         && let Ok((hour, _, normalized)) = parse_hhmm(hhmm)
     {
