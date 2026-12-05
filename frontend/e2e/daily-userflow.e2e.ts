@@ -75,8 +75,8 @@ test.describe.serial("PawonAI Daily User Flow (Pagi -> Siang -> Sore -> Malam)",
   });
 
   async function setDemoClockPreset(label: string, expectedTimeBadge: string, expectedGreeting: string) {
-    await page.goto("/akun");
-    await expect(page.getByText("SIMULASI WAKTU DEMO (WIB)")).toBeVisible();
+    await page.goto("/admin");
+    await expect(page.getByText("SIMULASI JAM UNIVERSAL (HH:MM:SS)")).toBeVisible();
 
     const patchPromise = page.waitForResponse(
       (res) =>
@@ -92,6 +92,10 @@ test.describe.serial("PawonAI Daily User Flow (Pagi -> Siang -> Sore -> Malam)",
   }
 
   test("1. Login dan cek Home Dashboard terhubung ke backend live", async () => {
+    await page.goto("/");
+    // Verify demo clock simulator is hidden on regular user /akun page
+    await page.goto("/akun");
+    await expect(page.getByText("SIMULASI WAKTU DEMO (WIB)")).toHaveCount(0);
     await page.goto("/");
 
     await expect(page.getByText("Masuk ke PawonAI")).toBeVisible();
@@ -126,8 +130,8 @@ test.describe.serial("PawonAI Daily User Flow (Pagi -> Siang -> Sore -> Malam)",
     await expect(page.getByText("Aktivitas Terkini")).toBeVisible();
   });
 
-  test("2. Pagi (05:30): Simulasi jam, Notifikasi & Pengingat, Belanja CRUD, dan Master Kategori/Menu", async () => {
-    await setDemoClockPreset("05:30 Pagi", "Simulasi 05:30", "Halo Pagi");
+  test("2. Pagi (05:00): Simulasi jam, Notifikasi & Pengingat, Belanja CRUD, dan Master Kategori/Menu", async () => {
+    await setDemoClockPreset("05:00 Pagi (04:59:58)", "Simulasi 04:59", "Halo Pagi");
 
     // Notifikasi & Pengingat otomatis
     await page.goto("/notifikasi");

@@ -238,7 +238,7 @@ export function usePosSuggest(
           limit: 3,
         }),
       }),
-    enabled: enabled && !demo && cartKey.length > 0,
+    enabled: enabled && !demo,
     staleTime: 15_000,
   });
 
