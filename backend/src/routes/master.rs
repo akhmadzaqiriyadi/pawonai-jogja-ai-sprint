@@ -35,7 +35,7 @@ fn sanitize_search_pattern(raw: Option<&str>) -> Option<String> {
         .map(|s| format!("%{s}%"))
 }
 
-fn map_ingredient_row(row: &sqlx::postgres::PgRow) -> IngredientDto {
+pub fn map_ingredient_row(row: &sqlx::postgres::PgRow) -> IngredientDto {
     let current_stock: f64 = row.get("current_stock");
     let min_threshold: f64 = row.get("min_threshold");
     let last_unit_price: i64 = row.get("last_unit_price");

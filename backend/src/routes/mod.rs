@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod health;
 pub mod master;
+pub mod operations;
 pub mod store;
 
 use axum::{
@@ -12,6 +13,7 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     let pawon_routes = Router::new()
+        .route("/dashboard/summary", get(operations::dashboard_summary))
         .route("/auth/login", post(auth::auth_login))
         .route("/auth/logout", post(auth::auth_logout))
         .route(
@@ -73,6 +75,53 @@ pub fn router() -> Router<AppState> {
                 .put(master::update_product)
                 .patch(master::update_product)
                 .delete(master::delete_product),
+        )
+        // Shopping Items
+        .route(
+            "/shopping-items",
+            get(operations::list_shopping_items).post(operations::create_shopping_item),
+        )
+        .route(
+            "/shopping-items/{id}",
+            get(operations::get_shopping_item)
+                .patch(operations::update_shopping_item)
+                .delete(operations::delete_shopping_item),
+        )
+        // Purchases (Kulakan)
+        .route(
+            "/purchases",
+            get(operations::list_purchases).post(operations::create_purchase),
+        )
+        .route(
+            "/purchases/{id}",
+            get(operations::get_purchase)
+                .put(operations::update_purchase)
+                .patch(operations::update_purchase)
+                .delete(operations::delete_purchase),
+        )
+        // Orders
+        .route(
+            "/orders",
+            get(operations::list_orders).post(operations::create_order),
+        )
+        .route(
+            "/orders/{id}",
+            get(operations::get_order)
+                .put(operations::update_order)
+                .patch(operations::update_order)
+                .delete(operations::delete_order),
+        )
+        // Sales (Kasir POS)
+        .route(
+            "/sales",
+            get(operations::list_sales).post(operations::create_sale),
+        )
+        .route(
+            "/sales/{id}",
+            get(operations::get_sale)
+                .put(operations::update_sale)
+                .patch(operations::update_sale)
+                .delete(operations::delete_sale),
         );
 
     Router::new()
