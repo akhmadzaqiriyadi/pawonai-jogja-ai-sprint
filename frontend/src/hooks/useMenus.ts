@@ -13,6 +13,7 @@ import {
 } from "@/lib/api";
 import { isDemoMode } from "@/lib/mockBackend";
 import { calcMarginPercent, type MenuItem } from "@/types/pawonai";
+import { convertUnitQty, normalizeUnit } from "@/lib/validation";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
 
@@ -43,12 +44,13 @@ export function useMenus(
           (i) => i.name.toLowerCase() === ingCost.item.trim().toLowerCase()
         );
         if (!match) {
+          const normUnit = normalizeUnit(unit);
           const unitPrice = qty > 0 ? Math.round(ingCost.cost / qty) : ingCost.cost;
           match = await apiFetch<BackendIngredient>("/ingredients", {
             method: "POST",
             body: JSON.stringify({
               name: ingCost.item.trim(),
-              unit,
+              unit: normUnit,
               currentStock: 0,
               lastUnitPrice: Math.max(0, unitPrice),
               minThreshold: 200,
@@ -56,7 +58,8 @@ export function useMenus(
           });
           currentIngs.push(match);
         }
-        recipeItems.push({ ingredientId: match.id, qtyPerUnit: qty });
+        const convertedQty = Math.round(convertUnitQty(qty, unit, match.unit) * 10000) / 10000;
+        recipeItems.push({ ingredientId: match.id, qtyPerUnit: convertedQty });
       }
 
       const matchedCat = backendCategories.find(

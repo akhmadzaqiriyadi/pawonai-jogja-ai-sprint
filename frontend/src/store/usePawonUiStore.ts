@@ -12,7 +12,6 @@ import type {
 
 const DEFAULT_UNITS = [
   "kg",
-  "gram",
   "gr",
   "ons",
   "liter",
@@ -228,7 +227,10 @@ export const usePawonUiStore = create<PawonUiState>((set, get) => ({
         if (rawUnits) {
           const parsedUnits = JSON.parse(rawUnits) as string[];
           if (Array.isArray(parsedUnits) && parsedUnits.length > 0) {
-            loadedUnits = Array.from(new Set([...DEFAULT_UNITS, ...parsedUnits]));
+            const normalized = parsedUnits.map((u) =>
+              u.trim().toLowerCase() === "gram" ? "gr" : u.trim()
+            );
+            loadedUnits = Array.from(new Set([...DEFAULT_UNITS, ...normalized]));
           }
         }
       } catch {

@@ -22,6 +22,66 @@ export function blockNonNumericKey(e: KeyboardEvent<HTMLInputElement>) {
   }
 }
 
+export function blockNonDecimalKey(e: KeyboardEvent<HTMLInputElement>) {
+  if (e.ctrlKey || e.metaKey || e.altKey || ALLOWED_NAV_KEYS.has(e.key)) return;
+  if (e.key === "." || e.key === ",") {
+    if (e.currentTarget.value.includes(".")) {
+      e.preventDefault();
+    }
+    return;
+  }
+  if (!/^[0-9]$/.test(e.key)) {
+    e.preventDefault();
+  }
+}
+
+export function sanitizeDecimalInput(raw: string): string {
+  const normalized = raw.replace(",", ".").replace(/[^0-9.]/g, "");
+  const dotIdx = normalized.indexOf(".");
+  const cleaned =
+    dotIdx === -1
+      ? normalized
+      : `${normalized.slice(0, dotIdx + 1)}${normalized.slice(dotIdx + 1).replace(/\./g, "")}`;
+  return cleaned.replace(/^0+(?=\d)/, "");
+}
+
+const UNIT_ALIASES: Record<string, string> = {
+  g: "gr",
+  gram: "gr",
+  grams: "gr",
+  kilo: "kg",
+  kilogram: "kg",
+  ltr: "liter",
+  lt: "liter",
+  mililiter: "ml",
+  bks: "bungkus",
+  iket: "ikat",
+};
+
+export function normalizeUnit(unit: string): string {
+  const clean = unit.trim().toLowerCase();
+  if (!clean) return "gr";
+  return UNIT_ALIASES[clean] ?? clean;
+}
+
+export function convertUnitQty(qty: number, fromUnit: string, toUnit: string): number {
+  const from = normalizeUnit(fromUnit);
+  const to = normalizeUnit(toUnit);
+  if (from === to) return qty;
+
+  const massInGrams: Record<string, number> = { gr: 1, ons: 100, kg: 1000 };
+  if (from in massInGrams && to in massInGrams) {
+    return (qty * massInGrams[from]) / massInGrams[to];
+  }
+
+  const volInMl: Record<string, number> = { ml: 1, liter: 1000 };
+  if (from in volInMl && to in volInMl) {
+    return (qty * volInMl[from]) / volInMl[to];
+  }
+
+  return qty;
+}
+
 export function blockNonPhoneKey(e: KeyboardEvent<HTMLInputElement>) {
   if (e.ctrlKey || e.metaKey || e.altKey || ALLOWED_NAV_KEYS.has(e.key)) return;
   if (e.key === "+" && e.currentTarget.selectionStart === 0 && !e.currentTarget.value.includes("+")) {
@@ -202,6 +262,17 @@ export const numericRegisterOptions = {
     e.target.value = sanitizeNumericInput(e.target.value);
   },
   setValueAs: (v: unknown) => (v === "" || v === null || v === undefined ? 0 : Number(v)),
+};
+
+export const decimalRegisterOptions = {
+  onChange: (e: { target: HTMLInputElement }) => {
+    e.target.value = sanitizeDecimalInput(e.target.value);
+  },
+  setValueAs: (v: unknown) => {
+    if (v === "" || v === null || v === undefined) return 0;
+    const parsed = Number(String(v).replace(",", "."));
+    return Number.isFinite(parsed) ? parsed : 0;
+  },
 };
 
 export const pinRegisterOptions = {
