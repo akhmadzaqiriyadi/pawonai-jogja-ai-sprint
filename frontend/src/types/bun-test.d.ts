@@ -6,10 +6,16 @@ declare module "bun:test" {
   export function afterEach(fn: () => void | Promise<void>): void;
   export function expect<T>(actual: T): {
     toBe(expected: T): void;
-    toEqual(expected: T): void;
+    toEqual(expected: unknown): void;
     toBeDefined(): void;
     toBeTruthy(): void;
     toBeFalsy(): void;
     toContain(expected: unknown): void;
+    toBeGreaterThan(expected: number): void;
+    toBeLessThan(expected: number): void;
+    toBeCloseTo(expected: number, numDigits?: number): void;
+    rejects: {
+      toThrow(expected?: string | RegExp): Promise<void>;
+    };
   };
 }
