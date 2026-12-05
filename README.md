@@ -54,6 +54,7 @@ make check
 ## Dokumentasi Tim
 - Baca **[AGENTS.md](./AGENTS.md)** untuk standar kode, aturan package manager (`bun`), dan checklist verifikasi.
 - Baca **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** untuk memahami gambaran besar sistem.
+- Baca **[docs/USER_FLOW.md](./docs/USER_FLOW.md)** untuk alur harian Pagi–Siang–Sore–Malam & Demo Time Simulator.
 - Baca **[docs/DEVELOPMENT_GUIDE.md](./docs/DEVELOPMENT_GUIDE.md)** untuk panduan kerja harian tim FE & BE.
 - Baca **[docs/API_CONTRACTS.md](./docs/API_CONTRACTS.md)** untuk kontrak request/response API.
 - Baca **[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)** untuk setup CI/CD & auto-deploy ke VPS.
