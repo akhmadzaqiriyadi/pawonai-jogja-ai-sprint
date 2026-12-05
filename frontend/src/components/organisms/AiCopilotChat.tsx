@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import gsap from "gsap";
@@ -126,13 +126,11 @@ function normalizeJavanese(raw: string): string {
   return out;
 }
 
-const QUICK_PROMPTS = [
-  "Payu Bakpia Keju 2, Wedang Uwuh 3",
-  "Order Bu Ratna Bakpia Keju 5, Es Teh 5",
-  "Tuku endog 30 butir 60rb",
-  "Elingke kulakan saben jam 5 esuk",
-  "Stok opo sing meh entek?",
-  "Menu opo sing paling cuan?",
+const DEFAULT_QUICK_PROMPTS = [
+  "Stok apa yang menipis hari ini?",
+  "Menu apa yang paling menguntungkan?",
+  "Berapa standar food cost ratio UMKM?",
+  "Ingatkan belanja bahan tiap jam 05:00",
 ];
 
 function buildWelcomeMessage(owner: string): ChatMessage {
@@ -233,6 +231,27 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
     showToast,
   } = usePawonai();
   const hasSession = usePawonUiStore((s) => s.hasSession);
+
+  const quickPrompts = useMemo(() => {
+    const m1 = menus[0]?.name;
+    const m2 = menus[1]?.name;
+    const lowIng =
+      stocks.find((s) => s.qtyNum <= s.minThreshold)?.name ??
+      masterIngredients[0]?.name;
+    const dynamic: string[] = [];
+    if (m1 && m2) {
+      dynamic.push(`Payu ${m1} 2, ${m2} 1`);
+    } else if (m1) {
+      dynamic.push(`Payu ${m1} 2`);
+    }
+    if (m1) {
+      dynamic.push(`Order Bu Ratna ${m1} 3`);
+    }
+    if (lowIng) {
+      dynamic.push(`Tuku ${lowIng} 500 gr 25 ewu`);
+    }
+    return [...dynamic, ...DEFAULT_QUICK_PROMPTS].slice(0, 6);
+  }, [menus, stocks, masterIngredients]);
   const { scanPurchase, isScanningPurchase } = usePurchases(hasSession, []);
   const {
     sendCopilot,
@@ -451,9 +470,6 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
         badges.push({ label: "Tereksekusi Otomatis", tone: "ok" });
       } else if (res.proposal) {
         badges.push({ label: "Menunggu Konfirmasi", tone: "warn" });
-      }
-      if (res.parserMode) {
-        badges.push({ label: res.parserMode, tone: "ok" });
       }
 
       const proposal = res.proposal;
@@ -772,7 +788,6 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
                         count > 0
                           ? [
                               { label: `${count} Order Masuk`, tone: "ok" },
-                              { label: `Mode ${res.parserMode}`, tone: "ok" },
                             ]
                           : [{ label: "Menu Tidak Cocok", tone: "warn" }],
                       actions: [
@@ -1350,7 +1365,7 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
       </header>
 
       <div className={styles.waQuickRow}>
-        {QUICK_PROMPTS.map((prompt) => (
+        {quickPrompts.map((prompt) => (
           <button
             key={prompt}
             type="button"

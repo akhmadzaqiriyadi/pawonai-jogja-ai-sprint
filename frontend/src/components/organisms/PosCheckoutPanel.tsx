@@ -229,7 +229,6 @@ export function PosCheckoutPanel({
   const posSuggest = usePosSuggest(hasSession, cartSuggestInput, note);
 
   const upsellSuggestion = (() => {
-    if (selectedLines.length === 0) return null;
     const selectedIds = new Set(selectedLines.map((x) => x.menu.id));
     for (const s of posSuggest.suggestions) {
       const matched = menus.find((m) => m.id === s.productId);
