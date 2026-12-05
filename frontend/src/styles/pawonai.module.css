@@ -949,7 +949,7 @@
   right: 14px;
   max-width: 412px;
   margin: 0 auto;
-  z-index: 90;
+  z-index: 250;
   pointer-events: none;
 }
 
