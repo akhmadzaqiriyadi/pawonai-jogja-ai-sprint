@@ -2,10 +2,20 @@ use utoipa::OpenApi;
 
 use crate::{
     error::ErrorResponse,
-    models::auth_store::{
-        ActivityLogDto, ActivityLogsPageResponse, AuthMeResponse, DemoClockDto, DemoClockResponse,
-        LoginRequest, LoginResponse, MessageResponse, StoreProfileDto, StoreProfileResponse,
-        UpdateDemoClockRequest, UpdateProfileRequest, UpdateStoreProfileRequest, UserInfo,
+    models::{
+        auth_store::{
+            ActivityLogDto, ActivityLogsPageResponse, AuthMeResponse, DemoClockDto,
+            DemoClockResponse, LoginRequest, LoginResponse, MessageResponse, StoreProfileDto,
+            StoreProfileResponse, UpdateDemoClockRequest, UpdateProfileRequest,
+            UpdateStoreProfileRequest, UserInfo,
+        },
+        master::{
+            CategoryDto, CategoryListResponse, CategoryPayload, CategoryResponse,
+            CreateIngredientPayload, CreateProductPayload, IngredientDto, IngredientListResponse,
+            IngredientResponse, ProductDto, ProductListResponse, ProductResponse, RecipeItemDto,
+            RecipeItemInput, SupplierDto, SupplierListResponse, SupplierPayload, SupplierResponse,
+            UpdateIngredientPayload, UpdateProductPayload, UpdateSupplierPayload,
+        },
     },
     routes::health::HealthResponse,
 };
@@ -28,6 +38,25 @@ use crate::{
         crate::routes::store::get_demo_clock,
         crate::routes::store::update_demo_clock,
         crate::routes::store::list_activity_logs,
+        crate::routes::master::list_categories,
+        crate::routes::master::create_category,
+        crate::routes::master::update_category,
+        crate::routes::master::delete_category,
+        crate::routes::master::list_suppliers,
+        crate::routes::master::get_supplier,
+        crate::routes::master::create_supplier,
+        crate::routes::master::update_supplier,
+        crate::routes::master::delete_supplier,
+        crate::routes::master::list_ingredients,
+        crate::routes::master::get_ingredient,
+        crate::routes::master::create_ingredient,
+        crate::routes::master::update_ingredient,
+        crate::routes::master::delete_ingredient,
+        crate::routes::master::list_products,
+        crate::routes::master::get_product,
+        crate::routes::master::create_product,
+        crate::routes::master::update_product,
+        crate::routes::master::delete_product,
     ),
     components(
         schemas(
@@ -47,14 +76,39 @@ use crate::{
             UpdateDemoClockRequest,
             ActivityLogDto,
             ActivityLogsPageResponse,
+            CategoryDto,
+            CategoryListResponse,
+            CategoryResponse,
+            CategoryPayload,
+            SupplierDto,
+            SupplierListResponse,
+            SupplierResponse,
+            SupplierPayload,
+            UpdateSupplierPayload,
+            IngredientDto,
+            IngredientListResponse,
+            IngredientResponse,
+            CreateIngredientPayload,
+            UpdateIngredientPayload,
+            RecipeItemInput,
+            RecipeItemDto,
+            ProductDto,
+            ProductListResponse,
+            ProductResponse,
+            CreateProductPayload,
+            UpdateProductPayload,
         )
     ),
     tags(
-        (name = "Health", description = "Service & database health endpoints"),
+        (name = "Health", description = "Service, PostgreSQL, & Redis health endpoints"),
         (name = "Auth", description = "PIN-based session authentication"),
         (name = "Store", description = "Warung profile & target margin settings"),
         (name = "Demo Clock", description = "Demo time simulator (Pagi/Siang/Sore/Malam)"),
-        (name = "Activity Logs", description = "Audit trail for store mutations")
+        (name = "Activity Logs", description = "Audit trail for store mutations"),
+        (name = "Categories", description = "Menu categories CRUD"),
+        (name = "Suppliers", description = "Market suppliers CRUD"),
+        (name = "Ingredients", description = "Ingredients, stock thresholds, & unit prices"),
+        (name = "Products", description = "Menu items, BOM recipes, & HPP calculation")
     )
 )]
 pub struct ApiDoc;

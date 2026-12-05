@@ -8,6 +8,7 @@ pub struct AppConfig {
     pub env: String,
     pub database_url: Option<String>,
     pub db_max_connections: u32,
+    pub redis_url: Option<String>,
     pub cors_allowed_origins: Vec<String>,
     pub gemini_api_key: Option<String>,
     pub gemini_model: String,
@@ -31,6 +32,10 @@ impl AppConfig {
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(10);
+        let redis_url = env::var("REDIS_URL")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         let cors_allowed_origins = env::var("CORS_ALLOWED_ORIGINS")
             .ok()
             .map(|v| {
@@ -56,6 +61,7 @@ impl AppConfig {
             env,
             database_url,
             db_max_connections,
+            redis_url,
             cors_allowed_origins,
             gemini_api_key,
             gemini_model,

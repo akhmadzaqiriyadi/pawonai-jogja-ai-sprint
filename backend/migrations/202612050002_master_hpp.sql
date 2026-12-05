@@ -1,0 +1,117 @@
+-- Fase 2: Categories, Suppliers, Ingredients & Stock, Products & BOM Recipes
+
+CREATE TABLE IF NOT EXISTS categories (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_categories_active_name
+    ON categories (LOWER(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS suppliers (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    market_location TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_suppliers_active_name
+    ON suppliers (LOWER(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS ingredients (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    current_stock DOUBLE PRECISION NOT NULL DEFAULT 0,
+    min_threshold DOUBLE PRECISION NOT NULL DEFAULT 0,
+    last_unit_price BIGINT NOT NULL DEFAULT 0,
+    previous_unit_price BIGINT NOT NULL DEFAULT 0,
+    supplier_id UUID REFERENCES suppliers(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ingredients_active_name
+    ON ingredients (LOWER(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS products (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    category_id UUID REFERENCES categories(id) ON DELETE SET NULL,
+    selling_price BIGINT NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'porsi',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_products_active_name
+    ON products (LOWER(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS product_recipes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    ingredient_id UUID NOT NULL REFERENCES ingredients(id) ON DELETE RESTRICT,
+    qty_per_unit DOUBLE PRECISION NOT NULL CHECK (qty_per_unit > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (product_id, ingredient_id)
+);
+
+-- Seed Categories
+INSERT INTO categories (id, name) VALUES
+    ('10000000-0000-0000-0000-000000000001', 'Bakpia & Kue'),
+    ('10000000-0000-0000-0000-000000000002', 'Lauk & Gorengan'),
+    ('10000000-0000-0000-0000-000000000003', 'Minuman'),
+    ('10000000-0000-0000-0000-000000000004', 'Paket Snack')
+ON CONFLICT DO NOTHING;
+
+-- Seed Suppliers (Pasar Tradisional Jogja)
+INSERT INTO suppliers (id, name, phone, market_location, notes) VALUES
+    ('20000000-0000-0000-0000-000000000001', 'Pak Slamet Telur', '081328001122', 'Pasar Beringharjo', 'Langganan telur & tepung'),
+    ('20000000-0000-0000-0000-000000000002', 'Bu Tukiyem Sayur', '081328003344', 'Pasar Kranggan', 'Sayur, bawang, cabai pagi'),
+    ('20000000-0000-0000-0000-000000000003', 'Toko Bahan Kue Jaya', '081328005566', 'Jl. Kaliurang Km 5', 'Keju, mentega, cokelat, kemasan')
+ON CONFLICT DO NOTHING;
+
+-- Seed Ingredients (including demo low-stock items: Keju Cheddar & Mentega)
+INSERT INTO ingredients (id, name, unit, current_stock, min_threshold, last_unit_price, previous_unit_price, supplier_id) VALUES
+    ('30000000-0000-0000-0000-000000000001', 'Tepung Terigu', 'gr', 5000, 1000, 14, 13, '20000000-0000-0000-0000-000000000001'),
+    ('30000000-0000-0000-0000-000000000002', 'Telur Ayam', 'butir', 45, 20, 2100, 1950, '20000000-0000-0000-0000-000000000001'),
+    ('30000000-0000-0000-0000-000000000003', 'Gula Pasir', 'gr', 3000, 500, 18, 17, '20000000-0000-0000-0000-000000000001'),
+    ('30000000-0000-0000-0000-000000000004', 'Keju Cheddar', 'gr', 300, 400, 120, 110, '20000000-0000-0000-0000-000000000003'),
+    ('30000000-0000-0000-0000-000000000005', 'Mentega', 'gr', 400, 500, 85, 80, '20000000-0000-0000-0000-000000000003'),
+    ('30000000-0000-0000-0000-000000000006', 'Kacang Hijau', 'gr', 2500, 500, 28, 28, '20000000-0000-0000-0000-000000000001'),
+    ('30000000-0000-0000-0000-000000000007', 'Daging Ayam', 'gr', 4000, 1000, 38, 36, '20000000-0000-0000-0000-000000000002'),
+    ('30000000-0000-0000-0000-000000000008', 'Minyak Goreng', 'ml', 5000, 1000, 18, 17, '20000000-0000-0000-0000-000000000001')
+ON CONFLICT DO NOTHING;
+
+-- Seed Products + BOM Recipes
+INSERT INTO products (id, name, category_id, selling_price, unit) VALUES
+    ('40000000-0000-0000-0000-000000000001', 'Bakpia Keju (Box 10)', '10000000-0000-0000-0000-000000000001', 35000, 'box'),
+    ('40000000-0000-0000-0000-000000000002', 'Bakpia Kacang Hijau (Box 10)', '10000000-0000-0000-0000-000000000001', 30000, 'box'),
+    ('40000000-0000-0000-0000-000000000003', 'Ayam Goreng Kremes', '10000000-0000-0000-0000-000000000002', 22000, 'porsi')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO product_recipes (product_id, ingredient_id, qty_per_unit) VALUES
+    ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', 250),
+    ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000004', 80),
+    ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000005', 60),
+    ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000003', 50),
+    ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000001', 250),
+    ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000006', 180),
+    ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000003', 60),
+    ('40000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000007', 200),
+    ('40000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000008', 80),
+    ('40000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000002', 0.5)
+ON CONFLICT (product_id, ingredient_id) DO NOTHING;
