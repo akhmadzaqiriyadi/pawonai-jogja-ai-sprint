@@ -10,6 +10,7 @@ use crate::{
     error::{AppError, ErrorResponse},
     models::{
         auth_store::MessageResponse,
+        calc_total_pages, clamp_pagination,
         master::{
             CategoryDto, CategoryListResponse, CategoryPayload, CategoryResponse,
             CreateIngredientPayload, CreateProductPayload, IngredientDto, IngredientListResponse,
@@ -17,6 +18,7 @@ use crate::{
             RecipeItemDto, SupplierDto, SupplierListResponse, SupplierPayload, SupplierResponse,
             UpdateIngredientPayload, UpdateProductPayload, UpdateSupplierPayload,
         },
+        sanitize_search_pattern,
     },
     routes::{auth::authenticate_user, store::record_activity_log},
     state::AppState,
@@ -27,12 +29,6 @@ fn require_db(state: &AppState) -> Result<&PgPool, AppError> {
         .db
         .as_ref()
         .ok_or_else(|| AppError::Internal("Database is not configured".to_string()))
-}
-
-fn sanitize_search_pattern(raw: Option<&str>) -> Option<String> {
-    raw.map(|s| s.replace(['%', '_', '\\'], "\\$&").trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("%{s}%"))
 }
 
 pub fn map_ingredient_row(row: &sqlx::postgres::PgRow) -> IngredientDto {
@@ -169,22 +165,44 @@ async fn fetch_product_by_id(pool: &PgPool, id: Uuid) -> Result<ProductDto, AppE
 
 // ==================== CATEGORIES ====================
 
-/// List active menu categories.
+/// List active menu categories with pagination and search filter.
 #[utoipa::path(
     get,
     path = "/api/v1/pawon/categories",
     tag = "Categories",
+    params(MasterListQuery),
     responses(
         (status = 200, description = "Category list", body = CategoryListResponse)
     )
 )]
 pub async fn list_categories(
     State(state): State<AppState>,
+    Query(query): Query<MasterListQuery>,
 ) -> Result<Json<CategoryListResponse>, AppError> {
     let pool = require_db(&state)?;
-    let rows = sqlx::query(
-        "SELECT id, name, created_at, updated_at FROM categories WHERE deleted_at IS NULL ORDER BY name ASC",
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
+    let search = sanitize_search_pattern(query.search.as_deref());
+
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM categories WHERE deleted_at IS NULL AND ($1::TEXT IS NULL OR name ILIKE $1 ESCAPE '\\')",
     )
+    .bind(&search)
+    .fetch_one(pool)
+    .await?;
+
+    let rows = sqlx::query(
+        r#"
+        SELECT id, name, created_at, updated_at
+        FROM categories
+        WHERE deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR name ILIKE $1 ESCAPE '\')
+        ORDER BY name ASC
+        LIMIT $2 OFFSET $3
+        "#,
+    )
+    .bind(&search)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -201,6 +219,10 @@ pub async fn list_categories(
     Ok(Json(CategoryListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 
@@ -391,7 +413,20 @@ pub async fn list_suppliers(
     Query(query): Query<MasterListQuery>,
 ) -> Result<Json<SupplierListResponse>, AppError> {
     let pool = require_db(&state)?;
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
     let search = sanitize_search_pattern(query.search.as_deref());
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM suppliers
+        WHERE deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR name ILIKE $1 ESCAPE '\' OR market_location ILIKE $1 ESCAPE '\')
+        "#,
+    )
+    .bind(&search)
+    .fetch_one(pool)
+    .await?;
 
     let rows = sqlx::query(
         r#"
@@ -400,9 +435,12 @@ pub async fn list_suppliers(
         WHERE deleted_at IS NULL
           AND ($1::TEXT IS NULL OR name ILIKE $1 ESCAPE '\' OR market_location ILIKE $1 ESCAPE '\')
         ORDER BY name ASC
+        LIMIT $2 OFFSET $3
         "#,
     )
     .bind(&search)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -422,6 +460,10 @@ pub async fn list_suppliers(
     Ok(Json(SupplierListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 
@@ -697,8 +739,25 @@ pub async fn list_ingredients(
     Query(query): Query<MasterListQuery>,
 ) -> Result<Json<IngredientListResponse>, AppError> {
     let pool = require_db(&state)?;
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
     let search = sanitize_search_pattern(query.search.as_deref());
     let low_stock_only = query.low_stock_only.unwrap_or(false);
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM ingredients i
+        WHERE i.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR i.name ILIKE $1 ESCAPE '\')
+          AND ($2 = FALSE OR i.current_stock <= i.min_threshold)
+          AND ($3::UUID IS NULL OR i.supplier_id = $3)
+        "#,
+    )
+    .bind(&search)
+    .bind(low_stock_only)
+    .bind(query.supplier_id)
+    .fetch_one(pool)
+    .await?;
 
     let rows = sqlx::query(
         r#"
@@ -710,11 +769,16 @@ pub async fn list_ingredients(
         WHERE i.deleted_at IS NULL
           AND ($1::TEXT IS NULL OR i.name ILIKE $1 ESCAPE '\')
           AND ($2 = FALSE OR i.current_stock <= i.min_threshold)
+          AND ($3::UUID IS NULL OR i.supplier_id = $3)
         ORDER BY (i.current_stock <= i.min_threshold) DESC, i.name ASC
+        LIMIT $4 OFFSET $5
         "#,
     )
     .bind(&search)
     .bind(low_stock_only)
+    .bind(query.supplier_id)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -722,6 +786,10 @@ pub async fn list_ingredients(
     Ok(Json(IngredientListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 
@@ -977,7 +1045,22 @@ pub async fn list_products(
     Query(query): Query<MasterListQuery>,
 ) -> Result<Json<ProductListResponse>, AppError> {
     let pool = require_db(&state)?;
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
     let search = sanitize_search_pattern(query.search.as_deref());
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM products p
+        WHERE p.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR p.name ILIKE $1 ESCAPE '\')
+          AND ($2::UUID IS NULL OR p.category_id = $2)
+        "#,
+    )
+    .bind(&search)
+    .bind(query.category_id)
+    .fetch_one(pool)
+    .await?;
 
     let rows = sqlx::query(
         r#"
@@ -987,10 +1070,15 @@ pub async fn list_products(
         LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL
         WHERE p.deleted_at IS NULL
           AND ($1::TEXT IS NULL OR p.name ILIKE $1 ESCAPE '\')
+          AND ($2::UUID IS NULL OR p.category_id = $2)
         ORDER BY p.name ASC
+        LIMIT $3 OFFSET $4
         "#,
     )
     .bind(&search)
+    .bind(query.category_id)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -1002,6 +1090,10 @@ pub async fn list_products(
     Ok(Json(ProductListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 

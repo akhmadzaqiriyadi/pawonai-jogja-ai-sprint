@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
 };
+use chrono::NaiveDate;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
@@ -12,16 +13,19 @@ use crate::{
     error::{AppError, ErrorResponse},
     models::{
         auth_store::MessageResponse,
+        calc_total_pages, clamp_pagination,
         master::IngredientDto,
         operations::{
             CreateOrderPayload, CreatePurchasePayload, CreateSalePayload,
             CreateShoppingItemPayload, DashboardSummaryDto, DashboardSummaryResponse, OrderDto,
-            OrderItemDto, OrderItemInput, OrderListResponse, OrderResponse, PurchaseDto,
-            PurchaseItemDto, PurchaseItemInput, PurchaseListResponse, PurchaseResponse, SaleDto,
-            SaleItemDto, SaleItemInput, SaleListResponse, SaleResponse, ShoppingItemDto,
-            ShoppingItemResponse, ShoppingListResponse, UpdateOrderPayload, UpdatePurchasePayload,
+            OrderItemDto, OrderItemInput, OrderListQuery, OrderListResponse, OrderResponse,
+            PurchaseDto, PurchaseItemDto, PurchaseItemInput, PurchaseListQuery,
+            PurchaseListResponse, PurchaseResponse, SaleDto, SaleItemDto, SaleItemInput,
+            SaleListQuery, SaleListResponse, SaleResponse, ShoppingItemDto, ShoppingItemResponse,
+            ShoppingListQuery, ShoppingListResponse, UpdateOrderPayload, UpdatePurchasePayload,
             UpdateSalePayload, UpdateShoppingItemPayload,
         },
+        sanitize_search_pattern,
     },
     routes::{
         auth::authenticate_user,
@@ -73,19 +77,40 @@ async fn fetch_shopping_item_by_id(pool: &PgPool, id: Uuid) -> Result<ShoppingIt
     })
 }
 
-/// List active shopping list items.
+/// List active shopping list items with pagination and filters.
 #[utoipa::path(
     get,
     path = "/api/v1/pawon/shopping-items",
     tag = "Shopping",
+    params(ShoppingListQuery),
     responses(
         (status = 200, description = "Shopping items list", body = ShoppingListResponse)
     )
 )]
 pub async fn list_shopping_items(
     State(state): State<AppState>,
+    Query(query): Query<ShoppingListQuery>,
 ) -> Result<Json<ShoppingListResponse>, AppError> {
     let pool = require_db(&state)?;
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
+    let search = sanitize_search_pattern(query.search.as_deref());
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM shopping_items sh
+        WHERE sh.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR sh.name ILIKE $1 ESCAPE '\' OR sh.notes ILIKE $1 ESCAPE '\')
+          AND ($2::BOOLEAN IS NULL OR sh.is_checked = $2)
+          AND ($3::UUID IS NULL OR sh.supplier_id = $3)
+        "#,
+    )
+    .bind(&search)
+    .bind(query.is_checked)
+    .bind(query.supplier_id)
+    .fetch_one(pool)
+    .await?;
+
     let rows = sqlx::query(
         r#"
         SELECT sh.id, sh.name, sh.qty_amount, sh.unit, sh.estimated_cost,
@@ -94,9 +119,18 @@ pub async fn list_shopping_items(
         FROM shopping_items sh
         LEFT JOIN suppliers s ON s.id = sh.supplier_id AND s.deleted_at IS NULL
         WHERE sh.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR sh.name ILIKE $1 ESCAPE '\' OR sh.notes ILIKE $1 ESCAPE '\')
+          AND ($2::BOOLEAN IS NULL OR sh.is_checked = $2)
+          AND ($3::UUID IS NULL OR sh.supplier_id = $3)
         ORDER BY sh.is_checked ASC, sh.created_at DESC
+        LIMIT $4 OFFSET $5
         "#,
     )
+    .bind(&search)
+    .bind(query.is_checked)
+    .bind(query.supplier_id)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -120,6 +154,10 @@ pub async fn list_shopping_items(
     Ok(Json(ShoppingListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 
@@ -425,22 +463,59 @@ fn validate_purchase_items(items: &[PurchaseItemInput]) -> Result<(), AppError> 
     Ok(())
 }
 
-/// List recorded purchases.
+/// List recorded purchases with pagination, search, and sourceType filter.
 #[utoipa::path(
     get,
     path = "/api/v1/pawon/purchases",
     tag = "Purchases",
+    params(PurchaseListQuery),
     responses(
         (status = 200, description = "Purchase history", body = PurchaseListResponse)
     )
 )]
 pub async fn list_purchases(
     State(state): State<AppState>,
+    Query(query): Query<PurchaseListQuery>,
 ) -> Result<Json<PurchaseListResponse>, AppError> {
     let pool = require_db(&state)?;
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM purchases WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 50",
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
+    let search = sanitize_search_pattern(query.search.as_deref());
+    let source_type = query
+        .source_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+        .map(str::to_lowercase);
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM purchases p
+        WHERE p.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR p.source_type = $1)
+          AND ($2::TEXT IS NULL OR p.raw_transcript ILIKE $2 ESCAPE '\')
+        "#,
     )
+    .bind(&source_type)
+    .bind(&search)
+    .fetch_one(pool)
+    .await?;
+
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT p.id
+        FROM purchases p
+        WHERE p.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR p.source_type = $1)
+          AND ($2::TEXT IS NULL OR p.raw_transcript ILIKE $2 ESCAPE '\')
+        ORDER BY p.created_at DESC
+        LIMIT $3 OFFSET $4
+        "#,
+    )
+    .bind(&source_type)
+    .bind(&search)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -452,6 +527,10 @@ pub async fn list_purchases(
     Ok(Json(PurchaseListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 
@@ -890,22 +969,59 @@ async fn insert_order_items(
     Ok(total_amount)
 }
 
-/// List incoming orders.
+/// List incoming orders with pagination, search, and status filter.
 #[utoipa::path(
     get,
     path = "/api/v1/pawon/orders",
     tag = "Orders",
+    params(OrderListQuery),
     responses(
         (status = 200, description = "Order list", body = OrderListResponse)
     )
 )]
 pub async fn list_orders(
     State(state): State<AppState>,
+    Query(query): Query<OrderListQuery>,
 ) -> Result<Json<OrderListResponse>, AppError> {
     let pool = require_db(&state)?;
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM orders WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 50",
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
+    let search = sanitize_search_pattern(query.search.as_deref());
+    let status = query
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+        .map(str::to_lowercase);
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM orders o
+        WHERE o.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR o.status = $1)
+          AND ($2::TEXT IS NULL OR o.customer_name ILIKE $2 ESCAPE '\' OR o.raw_text ILIKE $2 ESCAPE '\')
+        "#,
     )
+    .bind(&status)
+    .bind(&search)
+    .fetch_one(pool)
+    .await?;
+
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT o.id
+        FROM orders o
+        WHERE o.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR o.status = $1)
+          AND ($2::TEXT IS NULL OR o.customer_name ILIKE $2 ESCAPE '\' OR o.raw_text ILIKE $2 ESCAPE '\')
+        ORDER BY o.created_at DESC
+        LIMIT $3 OFFSET $4
+        "#,
+    )
+    .bind(&status)
+    .bind(&search)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -917,6 +1033,10 @@ pub async fn list_orders(
     Ok(Json(OrderListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 
@@ -1300,20 +1420,81 @@ async fn insert_sale_items(
     Ok((total_revenue, total_hpp, total_revenue - total_hpp))
 }
 
-/// List recorded POS sales.
+fn parse_optional_date(
+    raw: Option<&str>,
+    end_of_day: bool,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, AppError> {
+    let Some(s) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let date = NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| {
+        AppError::BadRequest(format!("Format tanggal harus YYYY-MM-DD (input: {s})"))
+    })?;
+    let dt = if end_of_day {
+        date.and_hms_opt(23, 59, 59).expect("valid eod")
+    } else {
+        date.and_hms_opt(0, 0, 0).expect("valid bod")
+    };
+    Ok(Some(chrono::DateTime::from_naive_utc_and_offset(
+        dt,
+        chrono::Utc,
+    )))
+}
+
+/// List recorded POS sales with pagination, search, and YYYY-MM-DD date range filters.
 #[utoipa::path(
     get,
     path = "/api/v1/pawon/sales",
     tag = "Sales",
+    params(SaleListQuery),
     responses(
-        (status = 200, description = "POS sales history", body = SaleListResponse)
+        (status = 200, description = "POS sales history", body = SaleListResponse),
+        (status = 400, description = "Invalid date filter", body = ErrorResponse)
     )
 )]
-pub async fn list_sales(State(state): State<AppState>) -> Result<Json<SaleListResponse>, AppError> {
+pub async fn list_sales(
+    State(state): State<AppState>,
+    Query(query): Query<SaleListQuery>,
+) -> Result<Json<SaleListResponse>, AppError> {
     let pool = require_db(&state)?;
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM sales WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 100",
+    let (page, limit, offset) = clamp_pagination(query.page, query.limit);
+    let search = sanitize_search_pattern(query.search.as_deref());
+    let start_dt = parse_optional_date(query.start_date.as_deref(), false)?;
+    let end_dt = parse_optional_date(query.end_date.as_deref(), true)?;
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM sales s
+        WHERE s.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR s.note ILIKE $1 ESCAPE '\')
+          AND ($2::TIMESTAMPTZ IS NULL OR s.created_at >= $2)
+          AND ($3::TIMESTAMPTZ IS NULL OR s.created_at <= $3)
+        "#,
     )
+    .bind(&search)
+    .bind(start_dt)
+    .bind(end_dt)
+    .fetch_one(pool)
+    .await?;
+
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT s.id
+        FROM sales s
+        WHERE s.deleted_at IS NULL
+          AND ($1::TEXT IS NULL OR s.note ILIKE $1 ESCAPE '\')
+          AND ($2::TIMESTAMPTZ IS NULL OR s.created_at >= $2)
+          AND ($3::TIMESTAMPTZ IS NULL OR s.created_at <= $3)
+        ORDER BY s.created_at DESC
+        LIMIT $4 OFFSET $5
+        "#,
+    )
+    .bind(&search)
+    .bind(start_dt)
+    .bind(end_dt)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
 
@@ -1325,6 +1506,10 @@ pub async fn list_sales(State(state): State<AppState>) -> Result<Json<SaleListRe
     Ok(Json(SaleListResponse {
         success: true,
         items,
+        total,
+        page,
+        limit,
+        total_pages: calc_total_pages(total, limit),
     }))
 }
 
