@@ -45,8 +45,31 @@ async fn main() {
         }
     };
 
+    let redis = match &config.redis_url {
+        Some(url) => match redis::Client::open(url.as_str()) {
+            Ok(client) => match redis::aio::ConnectionManager::new(client).await {
+                Ok(manager) => {
+                    tracing::info!("Redis connected");
+                    Some(manager)
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Failed to connect to Redis; continuing without Redis");
+                    None
+                }
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "Invalid REDIS_URL; continuing without Redis");
+                None
+            }
+        },
+        None => {
+            tracing::info!("REDIS_URL not set; running without Redis");
+            None
+        }
+    };
+
     let bind_addr = config.bind_addr();
-    let state = AppState::new(db, config);
+    let state = AppState::new(db, redis, config);
     let app = build_app(state);
 
     let listener = TcpListener::bind(&bind_addr)

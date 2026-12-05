@@ -16,12 +16,14 @@ pub struct HealthResponse {
     pub status: &'static str,
     #[schema(example = "not_configured")]
     pub database: &'static str,
+    #[schema(example = "not_configured")]
+    pub redis: &'static str,
     #[schema(example = "0.1.0")]
     pub version: &'static str,
     pub timestamp: DateTime<Utc>,
 }
 
-/// Health check endpoint for service and database connectivity.
+/// Health check endpoint for service, PostgreSQL, and Redis connectivity.
 #[utoipa::path(
     get,
     path = "/api/v1/health",
@@ -46,11 +48,28 @@ pub async fn health_check(State(state): State<AppState>) -> Json<HealthResponse>
         None => "not_configured",
     };
 
+    let redis = match &state.redis {
+        Some(conn) => {
+            let mut client = conn.clone();
+            if redis::cmd("PING")
+                .query_async::<String>(&mut client)
+                .await
+                .is_ok()
+            {
+                "connected"
+            } else {
+                "disconnected"
+            }
+        }
+        None => "not_configured",
+    };
+
     Json(HealthResponse {
         success: true,
         service: "pawon-ai-be",
         status: "ok",
         database,
+        redis,
         version: env!("CARGO_PKG_VERSION"),
         timestamp: Utc::now(),
     })

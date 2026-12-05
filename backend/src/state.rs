@@ -1,3 +1,4 @@
+use redis::aio::ConnectionManager;
 use sqlx::PgPool;
 
 use crate::config::AppConfig;
@@ -7,17 +8,23 @@ use crate::config::AppConfig;
 #[allow(dead_code)]
 pub struct AppState {
     pub db: Option<PgPool>,
+    pub redis: Option<ConnectionManager>,
     pub http: reqwest::Client,
     pub config: AppConfig,
 }
 
 impl AppState {
-    pub fn new(db: Option<PgPool>, config: AppConfig) -> Self {
+    pub fn new(db: Option<PgPool>, redis: Option<ConnectionManager>, config: AppConfig) -> Self {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
             .build()
             .expect("failed to build reqwest client");
 
-        Self { db, http, config }
+        Self {
+            db,
+            redis,
+            http,
+            config,
+        }
     }
 }

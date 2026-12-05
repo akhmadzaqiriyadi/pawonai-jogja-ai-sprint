@@ -15,11 +15,12 @@ fn test_state(db: Option<sqlx::PgPool>) -> AppState {
         env: "development".to_string(),
         database_url: None,
         db_max_connections: 5,
+        redis_url: None,
         cors_allowed_origins: Vec::new(),
         gemini_api_key: None,
         gemini_model: "gemini-2.5-flash".to_string(),
     };
-    AppState::new(db, config)
+    AppState::new(db, None, config)
 }
 
 #[tokio::test]
@@ -42,6 +43,7 @@ async fn health_endpoint_returns_ok_json() {
     assert_eq!(json["service"], "pawon-ai-be");
     assert_eq!(json["status"], "ok");
     assert_eq!(json["database"], "not_configured");
+    assert_eq!(json["redis"], "not_configured");
 }
 
 #[tokio::test]
