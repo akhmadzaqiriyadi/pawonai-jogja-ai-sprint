@@ -1,14 +1,20 @@
 use utoipa::OpenApi;
 
 use crate::{
+    ai::knowledge_base::{ChatTurn, RagCitation},
     error::ErrorResponse,
     models::{
         ai_realtime::{
-            AiCommandResponse, AiInsightsDto, AiInsightsResponse, AiProposalActionResponse,
-            AiProposalDto, AiProposalListResponse, CopilotPayload, CreateNotificationPayload,
-            CreateReminderPayload, NotificationDto, NotificationListResponse, NotificationResponse,
-            ReminderDto, ReminderListResponse, ReminderResponse, ScanReceiptPayload,
-            UpdateReminderPayload, VoiceCommandPayload,
+            AiCommandResponse, AiFeedbackDto, AiFeedbackPayload, AiFeedbackResponse, AiInsightsDto,
+            AiInsightsResponse, AiProposalActionResponse, AiProposalDto, AiProposalListResponse,
+            CopilotPayload, CreateNotificationPayload, CreateReminderPayload, NotificationDto,
+            NotificationListResponse, NotificationResponse, ReminderDto, ReminderListResponse,
+            ReminderResponse, ScanReceiptPayload, UpdateReminderPayload, VoiceCommandPayload,
+        },
+        analytics::{
+            AnalyticsReportDto, AnalyticsReportResponse, AnalyticsSummaryDto, CategoryAnalyticsDto,
+            DailyAnalyticsPoint, MenuEngineeringItemDto, MenuEngineeringSummaryDto,
+            PosCartItemInput, PosSuggestPayload, PosSuggestResponse, PosSuggestionItem,
         },
         auth_store::{
             ActivityLogDto, ActivityLogsPageResponse, AuthMeResponse, DemoClockDto,
@@ -98,6 +104,9 @@ use crate::{
         crate::routes::ai::ai_scan_receipt,
         crate::routes::ai::ai_copilot,
         crate::routes::ai::ai_insights,
+        crate::routes::ai::ai_pos_suggest,
+        crate::routes::ai::submit_ai_feedback,
+        crate::routes::analytics::analytics_report,
         crate::routes::ai::list_ai_proposals,
         crate::routes::ai::accept_ai_proposal,
         crate::routes::ai::reject_ai_proposal,
@@ -188,6 +197,22 @@ use crate::{
             AiProposalActionResponse,
             AiInsightsDto,
             AiInsightsResponse,
+            RagCitation,
+            ChatTurn,
+            AiFeedbackPayload,
+            AiFeedbackDto,
+            AiFeedbackResponse,
+            PosCartItemInput,
+            PosSuggestPayload,
+            PosSuggestionItem,
+            PosSuggestResponse,
+            AnalyticsSummaryDto,
+            DailyAnalyticsPoint,
+            CategoryAnalyticsDto,
+            MenuEngineeringItemDto,
+            MenuEngineeringSummaryDto,
+            AnalyticsReportDto,
+            AnalyticsReportResponse,
             NotificationDto,
             NotificationListResponse,
             NotificationResponse,
@@ -215,6 +240,7 @@ use crate::{
         (name = "Sales", description = "Kasir POS sales & BOM stock deduction/reconciliation"),
         (name = "Dashboard", description = "Aggregated revenue, profit, low-stock, & demo clock summary"),
         (name = "AI", description = "Gemini + Javanese Knowledge Base & HITL Agree/Reject proposals"),
+        (name = "Analytics", description = "Time-series revenue/profit, category breakdown, & Menu Engineering Matrix"),
         (name = "Notifications", description = "Real-time notifications inbox"),
         (name = "Reminders", description = "DB-backed WIB cron reminders")
     )

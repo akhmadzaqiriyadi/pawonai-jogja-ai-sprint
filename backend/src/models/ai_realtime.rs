@@ -4,7 +4,7 @@ use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::ai::knowledge_base::StructuredAiDecision;
+use crate::ai::knowledge_base::{ChatTurn, StructuredAiDecision};
 
 // --- Real-Time WebSocket Event ---
 
@@ -46,6 +46,44 @@ pub struct CopilotPayload {
     #[schema(example = "Stok apa yang menipis hari ini?")]
     pub message: String,
     pub auto_execute: Option<bool>,
+    #[serde(default)]
+    pub history: Vec<ChatTurn>,
+}
+
+// --- AI Feedback Loop ---
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AiFeedbackPayload {
+    pub proposal_id: Option<Uuid>,
+    #[schema(example = "catat pesanan 5 box")]
+    pub user_message: String,
+    #[schema(example = "Perlu klarifikasi varian bakpia")]
+    pub ai_reply: String,
+    #[schema(example = "down")]
+    pub rating: String,
+    #[schema(example = "Maksud saya Bakpia Kacang Hijau 5 box")]
+    pub correction_note: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AiFeedbackDto {
+    pub id: Uuid,
+    pub proposal_id: Option<Uuid>,
+    pub user_message: String,
+    pub ai_reply: String,
+    pub rating: String,
+    pub correction_note: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AiFeedbackResponse {
+    pub success: bool,
+    pub message: String,
+    pub data: AiFeedbackDto,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
