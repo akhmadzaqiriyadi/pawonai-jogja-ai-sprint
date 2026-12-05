@@ -86,6 +86,39 @@ async fn master_categories_suppliers_ingredients_and_products_hpp_e2e() {
     .unwrap();
     assert!(low_stock_json["items"].as_array().unwrap().len() >= 2);
 
+    // 1b. Verify real Bakpia Pathok Jogja BOM HPP calculations
+    let keju_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/pawon/products/40000000-0000-0000-0000-000000000001")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(keju_res.status(), StatusCode::OK);
+    let keju_json: Value =
+        serde_json::from_slice(&keju_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(keju_json["data"]["hpp"], 17200);
+    assert_eq!(keju_json["data"]["sellingPrice"], 25000);
+
+    let kacang_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/pawon/products/40000000-0000-0000-0000-000000000002")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kacang_res.status(), StatusCode::OK);
+    let kacang_json: Value =
+        serde_json::from_slice(&kacang_res.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(kacang_json["data"]["hpp"], 12890);
+
     // 2. Category CRUD
     let cat_res = app
         .clone()
