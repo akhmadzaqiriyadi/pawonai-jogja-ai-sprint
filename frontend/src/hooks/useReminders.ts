@@ -10,12 +10,14 @@ import {
   type BackendReminder,
 } from "@/lib/api";
 import { isDemoMode } from "@/lib/mockBackend";
+import { usePawonUiStore } from "@/store/usePawonUiStore";
 import type { ReminderItem } from "@/types/pawonai";
 import { PAWON_KEYS } from "./queryKeys";
 import { useOptimisticMutation } from "./useOptimisticMutation";
 
 export function useReminders(enabled: boolean) {
   const queryClient = useQueryClient();
+  const showToast = usePawonUiStore((s) => s.showToast);
 
   const remindersQuery = useQuery({
     queryKey: PAWON_KEYS.reminders,
@@ -189,11 +191,11 @@ export function useReminders(enabled: boolean) {
         await apiFetch(`/reminders/${id}/trigger`, { method: "POST" });
         void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.notifications, refetchType: "active" });
         void queryClient.invalidateQueries({ queryKey: PAWON_KEYS.reminders, refetchType: "active" });
-      } catch {
-        // handled by toast / WS fallback
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Gagal memicu pengingat");
       }
     },
-    [queryClient]
+    [queryClient, showToast]
   );
 
   const setReminders = useCallback(
