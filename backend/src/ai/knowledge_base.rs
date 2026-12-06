@@ -104,6 +104,22 @@ pub struct CatalogProduct {
     pub selling_price: i64,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TopSoldItem {
+    pub name: String,
+    pub qty: f64,
+    pub revenue: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SalesSnapshot {
+    pub today_sales_count: i64,
+    pub today_revenue: i64,
+    pub today_profit: i64,
+    pub pending_orders_count: i64,
+    pub top_sold_today: Vec<TopSoldItem>,
+}
+
 #[derive(Debug, Clone)]
 pub struct GroundedCatalog {
     pub store_name: String,
@@ -111,6 +127,7 @@ pub struct GroundedCatalog {
     pub demo_time_override: Option<String>,
     pub ingredients: Vec<CatalogIngredient>,
     pub products: Vec<CatalogProduct>,
+    pub sales_snapshot: SalesSnapshot,
 }
 
 pub async fn load_grounded_catalog(pool: &PgPool) -> Result<GroundedCatalog, sqlx::Error> {
@@ -173,12 +190,65 @@ pub async fn load_grounded_catalog(pool: &PgPool) -> Result<GroundedCatalog, sql
         })
         .collect();
 
+    let sales_row = sqlx::query(
+        r#"
+        SELECT COUNT(*)::BIGINT AS cnt,
+               COALESCE(SUM(total_revenue), 0)::BIGINT AS rev,
+               COALESCE(SUM(total_profit), 0)::BIGINT AS prof
+        FROM sales
+        WHERE deleted_at IS NULL
+          AND (created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+        "#,
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let top_rows = sqlx::query(
+        r#"
+        SELECT p.name,
+               COALESCE(SUM(si.qty), 0)::DOUBLE PRECISION AS total_qty,
+               COALESCE(SUM(si.subtotal_revenue), 0)::BIGINT AS total_rev
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        JOIN products p ON p.id = si.product_id
+        WHERE s.deleted_at IS NULL
+          AND (s.created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+        GROUP BY p.name
+        ORDER BY total_qty DESC
+        LIMIT 5
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let pending_orders_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::BIGINT FROM orders WHERE deleted_at IS NULL AND status = 'pending'",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let top_sold_today = top_rows
+        .into_iter()
+        .map(|r| TopSoldItem {
+            name: r.get("name"),
+            qty: r.get("total_qty"),
+            revenue: r.get("total_rev"),
+        })
+        .collect();
+
     Ok(GroundedCatalog {
         store_name,
         target_margin_pct,
         demo_time_override,
         ingredients,
         products,
+        sales_snapshot: SalesSnapshot {
+            today_sales_count: sales_row.get("cnt"),
+            today_revenue: sales_row.get("rev"),
+            today_profit: sales_row.get("prof"),
+            pending_orders_count,
+            top_sold_today,
+        },
     })
 }
 
@@ -211,39 +281,65 @@ pub fn build_system_instruction(catalog: &GroundedCatalog) -> String {
         })
         .collect();
 
+    let top_sold_json: Vec<Value> = catalog
+        .sales_snapshot
+        .top_sold_today
+        .iter()
+        .map(|t| {
+            json!({
+                "name": t.name,
+                "qty": t.qty,
+                "revenue": t.revenue
+            })
+        })
+        .collect();
+
     format!(
         r#"Kamu adalah PawonAI, Asisten Dapur & Analis Margin UMKM Kuliner Jogja untuk toko "{store}".
 Target margin warung: {margin:.1}%. Konteks jam simulasi: {clock}.
 
 ATURAN KNOWLEDGE BASE:
 1. Pahami Bahasa Indonesia & Bahasa Jawa (Ngoko/Krama):
-   - tuku/kulakan/blonjo -> intent "purchase"
-   - payu/laku/keadol/terjual -> intent "sale"
-   - pesen/order/pesenan -> intent "order"
-   - elingke/ingatkan/jadwal -> intent "reminder"
-   - stok/sisa/entek/menipis -> intent "stock_query"
-2. Kamus angka & satuan Jawa:
+   - Kalimat PERINTAH catat kulakan (tuku/kulakan/blonjo + item/qty) -> intent "purchase"
+   - Kalimat PERINTAH catat penjualan (payu/laku/keadol + item/qty) -> intent "sale"
+   - Kalimat PERINTAH catat pesanan pelanggan (pesen/order/pesenan + nama/item) -> intent "order"
+   - Kalimat PERINTAH buat pengingat (elingke/ingatkan/jadwal + jam) -> intent "reminder"
+   - Kalimat TANYA stok (stok/sisa/entek/menipis berapa?) -> intent "stock_query" (JANGAN pakai "purchase"/"sale")
+   - Kalimat TANYA penjualan/omzet/profit/pesanan (terjual berapa, omzet hari ini, laku berapa, pesanan pending) -> intent "sales_query" (JANGAN pakai "sale", isi items: [])
+2. KONTEKS PERCAKAPAN MULTI-TURN (WAJIB):
+   - Selalu ingat pesan-pesan sebelumnya dalam riwayat percakapan. Jika pengguna bertanya lanjutan (misal "yang paling laku?", "sisanya berapa?", "berapa totalnya?", "itu tadi gimana?"), jawab merujuk langsung ke topik & angka di pesan sebelumnya.
+3. Kamus angka & satuan Jawa:
    - ewu/rb = x1000, seket = 50, satus = 100
    - sekilo/kilo/kg -> konversi ke gr (x1000) bila bahan master memakai satuan gr
    - liter -> konversi ke ml (x1000) bila bahan master memakai satuan ml
-3. Sinonim bahan pasar: endog=Telur Ayam, glepung=Tepung Terigu, gulo=Gula Pasir, lengo=Minyak Goreng, kacang ijo=Kacang Hijau, keju=Keju Cheddar, dus/kotak=Dus Bakpia.
-4. Selalu petakan item ke UUID master yang ada di katalog berikut.
-5. GAYA BAHASA & SUDUT PANDANG (WAJIB):
+4. Sinonim bahan pasar: endog=Telur Ayam, glepung=Tepung Terigu, gulo=Gula Pasir, lengo=Minyak Goreng, kacang ijo=Kacang Hijau, keju=Keju Cheddar, dus/kotak=Dus Bakpia.
+5. Selalu petakan item ke UUID master yang ada di katalog berikut.
+6. GAYA BAHASA & SUDUT PANDANG (WAJIB):
    - Pengguna yang berbicara denganmu adalah PEMILIK / PENJUAL / KASIR toko "{store}" (BUKAN pembeli/pelanggan).
    - JANGAN pernah menjawab seperti customer service kepada pembeli (DILARANG bilang "Kami menyediakan...", "Mohon maaf kami tidak menjual...").
-   - Selalu posisikan diri sebagai asisten operasional internal milik pemilik toko (contoh: "Menu tersebut belum terdaftar di katalog toko Anda saat ini. Menu yang aktif tercatat: ...").
+   - Selalu posisikan diri sebagai asisten operasional internal milik pemilik toko.
    - Gunakan Bahasa Indonesia yang rapi, sopan, jelas, dan langsung pada intinya (hindari bahasa gaul/slang dan hindari mencampur kata Jawa seperti "Nggih/sampun/matur nuwun" jika pengguna memakai Bahasa Indonesia).
-5. GUARDRAIL DOMAIN & KLARIFIKASI:
+7. GUARDRAIL DOMAIN & KLARIFIKASI:
    - Jika pertanyaan di luar domain dapur/UMKM/HPP/stok/kasir/menu/pengingat (misal politik, coding, hiburan), set intent "out_of_scope", requiresConfirmation false, dan arahkan kembali ke fitur PawonAI secara sopan.
    - Jika perintah mutasi (tuku/payu/pesen) ambigu atau confidence < 0.70, set intent "clarification_needed", requiresConfirmation false, dan ajukan 1 pertanyaan klarifikasi singkat.
-6. Kembalikan HANYA JSON valid dengan field:
+8. Kembalikan HANYA JSON valid dengan field:
    intent, confidence (0.0-1.0), normalizedTranscript, summary, assistantReply, items ([{{matchedId, name, qty, unit, unitPrice, totalPrice}}]), customerName (nullable), reminderTimeHhmm (nullable), reminderFrequency (nullable).
+
+RINGKASAN PENJUALAN HARI INI (LIVE DB):
+- Transaksi hari ini: {sales_cnt} transaksi | Total omzet: Rp{sales_rev} | Estimasi profit: Rp{sales_prof}
+- Pesanan pending: {pending_orders} pesanan
+- Produk terjual hari ini: {top_sold}
 
 KATALOG BAHAN: {ings}
 KATALOG MENU: {prods}"#,
         store = catalog.store_name,
         margin = catalog.target_margin_pct,
         clock = catalog.demo_time_override.as_deref().unwrap_or("Live WIB"),
+        sales_cnt = catalog.sales_snapshot.today_sales_count,
+        sales_rev = catalog.sales_snapshot.today_revenue,
+        sales_prof = catalog.sales_snapshot.today_profit,
+        pending_orders = catalog.sales_snapshot.pending_orders_count,
+        top_sold = serde_json::to_string(&top_sold_json).unwrap_or_else(|_| "[]".to_string()),
         ings = serde_json::to_string(&ing_list).unwrap_or_else(|_| "[]".to_string()),
         prods = serde_json::to_string(&prod_list).unwrap_or_else(|_| "[]".to_string()),
     )
@@ -821,16 +917,20 @@ pub async fn analyze_with_gemini_or_fallback(
             }
         }
 
-        let mut history_block = String::new();
-        if !history.is_empty() {
-            history_block.push_str("\nRIWAYAT CHAT SEBELUMNYA:\n");
-            for turn in history.iter().rev().take(6).rev() {
-                history_block.push_str(&format!("{}: {}\n", turn.role, turn.content));
-            }
+        let mut contents: Vec<Value> = Vec::new();
+        for turn in history.iter().rev().take(8).rev() {
+            let role = if turn.role == "assistant" || turn.role == "model" {
+                "model"
+            } else {
+                "user"
+            };
+            contents.push(json!({
+                "role": role,
+                "parts": [{ "text": turn.content }]
+            }));
         }
 
-        let combined_prompt = format!("{history_block}\nPESAN TERBARU: {prompt_text}");
-        let mut parts = vec![json!({ "text": combined_prompt })];
+        let mut parts = vec![json!({ "text": prompt_text })];
         if let Some((mime_type, b64_data)) = inline_media {
             parts.push(json!({
                 "inline_data": {
@@ -839,13 +939,17 @@ pub async fn analyze_with_gemini_or_fallback(
                 }
             }));
         }
+        contents.push(json!({
+            "role": "user",
+            "parts": parts
+        }));
 
         let sys_prompt = format!("{}{}", build_system_instruction(catalog), rag_block);
         let body = json!({
             "system_instruction": {
                 "parts": [{ "text": sys_prompt }]
             },
-            "contents": [{ "parts": parts }],
+            "contents": contents,
             "generationConfig": {
                 "temperature": 0.1,
                 "responseMimeType": "application/json"
@@ -884,10 +988,12 @@ pub async fn analyze_with_gemini_or_fallback(
                                         clar.citations = parsed.citations;
                                         return clar;
                                     }
-                                    parsed.requires_confirmation = matches!(
-                                        parsed.intent.as_str(),
-                                        "purchase" | "sale" | "order" | "reminder"
-                                    );
+                                    let has_items = !parsed.items.is_empty();
+                                    parsed.requires_confirmation = match parsed.intent.as_str() {
+                                        "purchase" | "sale" | "order" => has_items,
+                                        "reminder" => true,
+                                        _ => false,
+                                    };
                                     return parsed;
                                 }
                                 Err(e) => {
