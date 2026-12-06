@@ -281,6 +281,15 @@ export function PawonaiProvider({ children }: { children: ReactNode }) {
 
   const handleRealtimeEvent = useCallback(
     (event: RealtimeWsEvent) => {
+      if (event.eventType === "demo_reset") {
+        if (typeof window !== "undefined") {
+          window.localStorage.removeItem("pawon_ai_chat_v1");
+          window.dispatchEvent(new Event("pawon-chat-reset"));
+        }
+        ui.showToast("Data demo & riwayat chat direset ke kondisi awal");
+        return;
+      }
+
       const target = event.entity || event.domain || event.eventType;
       const shouldNotify =
         target === "low_stock" ||

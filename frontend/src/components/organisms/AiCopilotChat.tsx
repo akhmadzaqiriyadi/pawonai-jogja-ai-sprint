@@ -306,6 +306,19 @@ export function AiCopilotChat({ onBack, overlayMode = false }: AiCopilotChatProp
   const trayDragStartYRef = useRef<number | null>(null);
   const nextId = createChatId;
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onReset = () => {
+      window.localStorage.removeItem(CHAT_STORAGE_KEY);
+      setMessages([buildWelcomeMessage(profile.owner)]);
+      setConfirmStates({});
+      setDoneActions({});
+      setFeedbackStates({});
+    };
+    window.addEventListener("pawon-chat-reset", onReset);
+    return () => window.removeEventListener("pawon-chat-reset", onReset);
+  }, [profile.owner]);
+
   useGSAP(() => {
     if (overlayMode || !screenRef.current) return;
     gsap.fromTo(

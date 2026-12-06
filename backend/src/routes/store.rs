@@ -13,8 +13,9 @@ use crate::{
         ai_realtime::RealtimeEvent,
         auth_store::{
             ActivityLogDto, ActivityLogQuery, ActivityLogsPageResponse, AdminVerifyPinRequest,
-            AdminVerifyPinResponse, DemoClockDto, DemoClockResponse, StoreProfileDto,
-            StoreProfileResponse, UpdateDemoClockRequest, UpdateStoreProfileRequest,
+            AdminVerifyPinResponse, DemoClockDto, DemoClockResponse, MessageResponse,
+            StoreProfileDto, StoreProfileResponse, UpdateDemoClockRequest,
+            UpdateStoreProfileRequest,
         },
         calc_total_pages, clamp_pagination, sanitize_search_pattern,
     },
@@ -370,6 +371,23 @@ pub async fn update_demo_clock(
     }))
 }
 
+fn check_admin_pin(state: &AppState, pin: &str) -> Result<(), AppError> {
+    let expected = state
+        .config
+        .admin_pin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::Internal("ADMIN_PIN belum dikonfigurasi pada server".to_string())
+        })?;
+
+    if pin.trim() != expected {
+        return Err(AppError::Unauthorized("PIN Admin tidak valid".to_string()));
+    }
+    Ok(())
+}
+
 /// Verify Admin PIN configured via ADMIN_PIN environment variable.
 #[utoipa::path(
     post,
@@ -386,24 +404,224 @@ pub async fn verify_admin_pin(
     State(state): State<AppState>,
     Json(payload): Json<AdminVerifyPinRequest>,
 ) -> Result<Json<AdminVerifyPinResponse>, AppError> {
-    let expected = state
-        .config
-        .admin_pin
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            AppError::Internal("ADMIN_PIN belum dikonfigurasi pada server".to_string())
-        })?;
-
-    if payload.pin.trim() != expected {
-        return Err(AppError::Unauthorized("PIN Admin tidak valid".to_string()));
-    }
+    check_admin_pin(&state, &payload.pin)?;
 
     Ok(Json(AdminVerifyPinResponse {
         success: true,
         verified: true,
         message: "Akses Portal Admin dibuka".to_string(),
+    }))
+}
+
+/// Reset transactional & demo data back to clean Bakpia Jogja baseline while preserving push subscriptions.
+#[utoipa::path(
+    post,
+    path = "/api/v1/pawon/admin/reset-demo",
+    tag = "Demo Clock",
+    request_body = AdminVerifyPinRequest,
+    responses(
+        (status = 200, description = "Demo data reset to baseline", body = MessageResponse),
+        (status = 401, description = "Invalid Admin PIN", body = ErrorResponse),
+        (status = 500, description = "ADMIN_PIN not configured", body = ErrorResponse)
+    )
+)]
+pub async fn reset_demo_data(
+    State(state): State<AppState>,
+    Json(payload): Json<AdminVerifyPinRequest>,
+) -> Result<Json<MessageResponse>, AppError> {
+    check_admin_pin(&state, &payload.pin)?;
+    let pool = require_db(&state)?;
+    let mut tx = pool.begin().await?;
+
+    // Clear transactional & mutable practice tables while preserving users, VAPID keys,
+    // push subscriptions, and RAG knowledge chunks.
+    for stmt in [
+        "DELETE FROM sale_items",
+        "DELETE FROM sales",
+        "DELETE FROM order_items",
+        "DELETE FROM orders",
+        "DELETE FROM purchase_items",
+        "DELETE FROM purchases",
+        "DELETE FROM shopping_items",
+        "DELETE FROM ai_feedback",
+        "DELETE FROM ai_action_proposals",
+        "DELETE FROM activity_logs",
+        "DELETE FROM pawon_notifications",
+        "DELETE FROM pawon_reminders",
+        "DELETE FROM product_recipes",
+        "UPDATE store_profiles SET demo_time_override = NULL, updated_at = NOW()",
+    ] {
+        sqlx::query(stmt).execute(&mut *tx).await?;
+    }
+
+    // Remove ad-hoc practice products/ingredients not in baseline seed
+    sqlx::query(
+        "DELETE FROM products WHERE id NOT IN ('40000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000002','40000000-0000-0000-0000-000000000004','40000000-0000-0000-0000-000000000005')",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "DELETE FROM ingredients WHERE id NOT IN ('30000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000003','30000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000005','30000000-0000-0000-0000-000000000006','30000000-0000-0000-0000-000000000008','30000000-0000-0000-0000-000000000009','30000000-0000-0000-0000-000000000010','30000000-0000-0000-0000-000000000011','30000000-0000-0000-0000-000000000012','30000000-0000-0000-0000-000000000013','30000000-0000-0000-0000-000000000014','30000000-0000-0000-0000-000000000015')",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    // Restore baseline ingredients (including current_stock & prices)
+    sqlx::query(
+        r#"
+        INSERT INTO ingredients (id, name, unit, current_stock, min_threshold, last_unit_price, previous_unit_price, supplier_id, deleted_at) VALUES
+            ('30000000-0000-0000-0000-000000000001', 'Tepung Terigu', 'gr', 12000, 3000, 13, 12, '20000000-0000-0000-0000-000000000001', NULL),
+            ('30000000-0000-0000-0000-000000000003', 'Gula Pasir', 'gr', 6000, 1500, 16, 15, '20000000-0000-0000-0000-000000000001', NULL),
+            ('30000000-0000-0000-0000-000000000004', 'Keju Cheddar', 'gr', 280, 400, 110, 100, '20000000-0000-0000-0000-000000000003', NULL),
+            ('30000000-0000-0000-0000-000000000005', 'Mentega', 'gr', 350, 500, 24, 22, '20000000-0000-0000-0000-000000000003', NULL),
+            ('30000000-0000-0000-0000-000000000006', 'Kacang Hijau', 'gr', 4500, 1000, 25, 24, '20000000-0000-0000-0000-000000000001', NULL),
+            ('30000000-0000-0000-0000-000000000008', 'Minyak Goreng', 'ml', 5000, 1000, 16, 15, '20000000-0000-0000-0000-000000000001', NULL),
+            ('30000000-0000-0000-0000-000000000009', 'Cokelat Bubuk', 'gr', 900, 250, 90, 85, '20000000-0000-0000-0000-000000000003', NULL),
+            ('30000000-0000-0000-0000-000000000010', 'Dark Cooking Chocolate (DCC)', 'gr', 1000, 300, 75, 70, '20000000-0000-0000-0000-000000000003', NULL),
+            ('30000000-0000-0000-0000-000000000011', 'Susu Kental Manis (SKM)', 'gr', 1500, 400, 35, 34, '20000000-0000-0000-0000-000000000003', NULL),
+            ('30000000-0000-0000-0000-000000000012', 'Santan Instan', 'ml', 1200, 300, 45, 42, '20000000-0000-0000-0000-000000000001', NULL),
+            ('30000000-0000-0000-0000-000000000013', 'Dus Bakpia (Box 20 Sekat)', 'pcs', 18, 50, 2000, 1900, '20000000-0000-0000-0000-000000000004', NULL),
+            ('30000000-0000-0000-0000-000000000014', 'Mika & Kertas Minyak', 'pcs', 120, 40, 300, 300, '20000000-0000-0000-0000-000000000004', NULL),
+            ('30000000-0000-0000-0000-000000000015', 'Rempah Wedang Uwuh', 'pak', 40, 15, 3500, 3200, '20000000-0000-0000-0000-000000000005', NULL)
+        ON CONFLICT (id) DO UPDATE SET
+            name = EXCLUDED.name,
+            unit = EXCLUDED.unit,
+            current_stock = EXCLUDED.current_stock,
+            min_threshold = EXCLUDED.min_threshold,
+            last_unit_price = EXCLUDED.last_unit_price,
+            previous_unit_price = EXCLUDED.previous_unit_price,
+            supplier_id = EXCLUDED.supplier_id,
+            deleted_at = NULL,
+            updated_at = NOW()
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    // Restore baseline products, recipes, reminders, and notifications
+    sqlx::query(
+        r#"
+        INSERT INTO products (id, name, category_id, selling_price, unit, deleted_at) VALUES
+            ('40000000-0000-0000-0000-000000000001', 'Bakpia Pathok Keju (Box 20)', '10000000-0000-0000-0000-000000000001', 25000, 'box', NULL),
+            ('40000000-0000-0000-0000-000000000002', 'Bakpia Pathok Kacang Hijau (Box 20)', '10000000-0000-0000-0000-000000000001', 22000, 'box', NULL),
+            ('40000000-0000-0000-0000-000000000004', 'Bakpia Pathok Cokelat Lumer (Box 20)', '10000000-0000-0000-0000-000000000001', 25000, 'box', NULL),
+            ('40000000-0000-0000-0000-000000000005', 'Wedang Uwuh Imogiri', '10000000-0000-0000-0000-000000000003', 10000, 'cup', NULL)
+        ON CONFLICT (id) DO UPDATE SET
+            name = EXCLUDED.name,
+            category_id = EXCLUDED.category_id,
+            selling_price = EXCLUDED.selling_price,
+            unit = EXCLUDED.unit,
+            deleted_at = NULL,
+            updated_at = NOW()
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO product_recipes (product_id, ingredient_id, qty_per_unit) VALUES
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', 270),
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000004', 70),
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000011', 30),
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000003', 35),
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000005', 60),
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000008', 40),
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000013', 1),
+            ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000014', 1),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000001', 250),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000006', 100),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000003', 70),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000008', 60),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000005', 40),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000012', 40),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000013', 1),
+            ('40000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000014', 1),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000001', 290),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000009', 15),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000010', 25),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000003', 70),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000005', 65),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000008', 40),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000013', 1),
+            ('40000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000014', 1),
+            ('40000000-0000-0000-0000-000000000005', '30000000-0000-0000-0000-000000000015', 1),
+            ('40000000-0000-0000-0000-000000000005', '30000000-0000-0000-0000-000000000003', 25)
+        ON CONFLICT (product_id, ingredient_id) DO NOTHING
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO shopping_items (id, name, qty_amount, unit, estimated_cost, supplier_id, is_checked, notes) VALUES
+            ('50000000-0000-0000-0000-000000000003', 'Dus Bakpia (Box 20 Sekat)', 100, 'pcs', 200000, '20000000-0000-0000-0000-000000000004', FALSE, 'Stok tinggal 18 dus, pesan ulang ke Bantul')
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO pawon_reminders (id, title, schedule_hhmm, frequency, reminder_type, is_active) VALUES
+            ('90000000-0000-0000-0000-000000000001', 'Belanja Pasar Pagi & Cek Stok Menipis', '05:30', 'harian', 'belanja', TRUE),
+            ('90000000-0000-0000-0000-000000000002', 'Evaluasi Margin & Pesanan Sore', '18:00', 'mingguan', 'evaluasi', TRUE),
+            ('90000000-0000-0000-0000-000000000003', 'Tutup Warung & Rekap Profit Harian', '20:30', 'harian', 'tutup_warung', TRUE)
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO pawon_notifications (id, notif_type, title, message, is_read) VALUES
+            ('91000000-0000-0000-0000-000000000001', 'low_stock', 'Stok Menipis: Keju Cheddar & Dus Bakpia', 'Keju Cheddar sisa 280 gr (min 400 gr) dan Dus Bakpia sisa 18 pcs (min 50 pcs).', FALSE),
+            ('91000000-0000-0000-0000-000000000002', 'low_margin', 'Margin Bakpia Pathok Keju di Bawah Target', 'Margin saat ini 31.2% (target 35.0%) karena harga keju naik +10%.', FALSE)
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO activity_logs (id, activity_type, action_label, title, description, amount_idr, created_at) VALUES
+            ('80000000-0000-0000-0000-000000000001', 'sistem', 'Audit', 'Reset Data Demo', 'Database demo dikembalikan ke kondisi awal Bakpia Pathok Jogja', 0, NOW())
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    state.publish_realtime(RealtimeEvent {
+        event_type: "demo_reset".to_string(),
+        domain: "admin".to_string(),
+        message: "Data demo & riwayat chat direset ke kondisi awal".to_string(),
+        invalidate_keys: vec![
+            "demo-clock".to_string(),
+            "store-profile".to_string(),
+            "dashboard-summary".to_string(),
+            "ingredients".to_string(),
+            "products".to_string(),
+            "shopping-items".to_string(),
+            "purchases".to_string(),
+            "orders".to_string(),
+            "sales".to_string(),
+            "activity-logs".to_string(),
+            "notifications".to_string(),
+            "reminders".to_string(),
+            "ai-insights".to_string(),
+            "ai-proposals".to_string(),
+            "analytics".to_string(),
+        ],
+        timestamp: Utc::now(),
+    });
+
+    Ok(Json(MessageResponse {
+        success: true,
+        message: "Data demo & riwayat chat berhasil direset ke kondisi awal".to_string(),
     }))
 }
 

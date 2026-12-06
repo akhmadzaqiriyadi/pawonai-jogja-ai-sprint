@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BellIcon, LiquidButton, ShieldCheckIcon, ZapIcon } from "@/components/atoms";
+import { useQueryClient } from "@tanstack/react-query";
+import { BellIcon, LiquidButton, RotateCcwIcon, ShieldCheckIcon, ZapIcon } from "@/components/atoms";
 import { AppPageTemplate } from "@/components/templates";
 import { usePawonai } from "@/context/PawonaiContext";
 import { useReminders } from "@/hooks";
@@ -9,6 +10,8 @@ import { apiFetch } from "@/lib/api";
 import styles from "@/styles/pawonai.module.css";
 
 const ADMIN_UNLOCK_KEY = "pawon_admin_unlocked";
+const ADMIN_PIN_KEY = "pawon_admin_pin_v1";
+const CHAT_STORAGE_KEY = "pawon_ai_chat_v1";
 
 interface UniversalPreset {
   label: string;
@@ -77,7 +80,9 @@ export default function AdminDemoPortalPage() {
     wsStatus,
     notifications,
     showToast,
+    requestConfirm,
   } = usePawonai();
+  const queryClient = useQueryClient();
   const { reminders, triggerReminderNow } = useReminders(isLoggedIn);
 
   const [adminUnlocked, setAdminUnlocked] = useState<boolean>(() => {
@@ -87,6 +92,7 @@ export default function AdminDemoPortalPage() {
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [verifyingPin, setVerifyingPin] = useState(false);
+  const [resettingDemo, setResettingDemo] = useState(false);
   const [customInput, setCustomInput] = useState("04:59:58");
   const [tickingSec, setTickingSec] = useState<number | null>(null);
   const lastSyncedHhmmRef = useRef<string | null>(null);
@@ -108,6 +114,7 @@ export default function AdminDemoPortalPage() {
         });
         if (typeof window !== "undefined") {
           sessionStorage.setItem(ADMIN_UNLOCK_KEY, "1");
+          sessionStorage.setItem(ADMIN_PIN_KEY, clean);
         }
         setAdminUnlocked(true);
         setPinInput("");
@@ -124,10 +131,48 @@ export default function AdminDemoPortalPage() {
   const handleLockAdmin = useCallback(() => {
     if (typeof window !== "undefined") {
       sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+      sessionStorage.removeItem(ADMIN_PIN_KEY);
     }
     setAdminUnlocked(false);
     showToast("Portal Admin dikunci");
   }, [showToast]);
+
+  const handleResetDemo = useCallback(() => {
+    const savedPin = typeof window !== "undefined" ? sessionStorage.getItem(ADMIN_PIN_KEY) || "" : "";
+    if (!savedPin) {
+      showToast("Sesi admin perlu dibuka ulang dengan PIN sebelum reset");
+      handleLockAdmin();
+      return;
+    }
+    requestConfirm(
+      "Reset Data Demo?",
+      "Transaksi, pesanan, kulakan, stok, pengingat, notifikasi, & riwayat chat AI akan dikembalikan ke kondisi awal Bakpia Jogja (Push subscription HP tetap aman).",
+      "Ya, Reset Sekarang",
+      () => {
+        setResettingDemo(true);
+        void apiFetch<{ success: boolean; message: string }>("/admin/reset-demo", {
+          method: "POST",
+          body: JSON.stringify({ pin: savedPin }),
+        })
+          .then(async () => {
+            setTickingSec(null);
+            lastSyncedHhmmRef.current = null;
+            if (typeof window !== "undefined") {
+              window.localStorage.removeItem(CHAT_STORAGE_KEY);
+              window.dispatchEvent(new Event("pawon-chat-reset"));
+            }
+            await queryClient.invalidateQueries();
+            showToast("Data demo & riwayat chat berhasil direset ke kondisi awal");
+          })
+          .catch((err) => {
+            showToast(err instanceof Error ? err.message : "Gagal mereset data demo");
+          })
+          .finally(() => {
+            setResettingDemo(false);
+          });
+      }
+    );
+  }, [handleLockAdmin, queryClient, requestConfirm, showToast]);
 
   // Advance simulated universal clock every 1 second and sync backend whenever minute rolls over (:00)
   useEffect(() => {
@@ -464,6 +509,25 @@ export default function AdminDemoPortalPage() {
           </div>
         </div>
       )}
+
+      <div data-gsap-item className={styles.card}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#b91c1c" }}>
+          RESET DATA DEMO &amp; RIWAYAT CHAT
+        </div>
+        <div style={{ fontSize: 12.5, color: "#52647c", lineHeight: 1.45 }}>
+          Mengembalikan stok, transaksi, order, notifikasi, 3 pengingat default, jam Live WIB, &amp;
+          riwayat chat AI ke kondisi awal latihan (langganan Web Push HP tetap tersimpan).
+        </div>
+        <LiquidButton
+          variant="glass"
+          style={{ color: "#b91c1c", borderColor: "rgba(185, 28, 28, 0.3)" }}
+          onClick={handleResetDemo}
+          disabled={resettingDemo}
+        >
+          <RotateCcwIcon size={14} />
+          <span>{resettingDemo ? "Mereset Database..." : "Reset Data Demo ke Kondisi Awal"}</span>
+        </LiquidButton>
+      </div>
         </>
       )}
     </AppPageTemplate>

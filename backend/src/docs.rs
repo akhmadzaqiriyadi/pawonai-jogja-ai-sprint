@@ -62,6 +62,7 @@ use crate::{
         crate::routes::store::get_demo_clock,
         crate::routes::store::update_demo_clock,
         crate::routes::store::verify_admin_pin,
+        crate::routes::store::reset_demo_data,
         crate::routes::store::list_activity_logs,
         crate::routes::master::list_categories,
         crate::routes::master::create_category,
