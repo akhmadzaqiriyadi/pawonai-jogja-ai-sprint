@@ -144,7 +144,7 @@ export function usePawonWebSocket({
             });
           }
 
-          if (event.eventType === "notification.created") {
+          if (event.eventType === "notification.created" || event.eventType === "demo_reset") {
             onNotifRef.current?.(event);
           }
         } catch {
